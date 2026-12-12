@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getSessionWorkspace } from "@/server/queries/session.queries";
@@ -51,13 +51,39 @@ async function SessionWorkspaceContent({
   const { practicumId, classId, sessionId } = await params;
   const sess = await getSessionWorkspace(sessionId);
 
-  if (!sess) {
+  if (
+    !sess ||
+    sess.practicumClassId !== classId ||
+    sess.practicumClass.practicumId !== practicumId
+  ) {
     notFound();
   }
 
   const session = await auth();
+  const userRole = session?.user?.role;
+  const userId = session?.user?.id;
+
+  if (
+    userRole === "LAB_ADMIN" &&
+    sess.practicumClass.practicum.laboratory.adminId !== userId
+  ) {
+    redirect("/practicums");
+  }
+  if (
+    userRole === "ASSISTANT" &&
+    !sess.practicumClass.assistantAssignments.some((a) => a.assistantId === userId)
+  ) {
+    redirect("/practicums");
+  }
+  if (
+    userRole === "STUDENT" &&
+    !sess.practicumClass.studentEnrollments.some((e) => e.student.id === userId)
+  ) {
+    redirect("/practicums");
+  }
+
   const canManage = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
-    session?.user?.role || ""
+    userRole || ""
   );
 
   // Student only sees their own enrollment, never the whole class roster

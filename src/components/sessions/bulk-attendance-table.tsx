@@ -29,19 +29,27 @@ export function BulkAttendanceTable({
   students: StudentRow[];
 }) {
   const router = useRouter();
-  const [records, setRecords] = React.useState<Record<string, { status: AttendanceStatus; notes: string }>>(
-    () => {
-      const initial: Record<string, { status: AttendanceStatus; notes: string }> = {};
-      students.forEach((s) => {
-        initial[s.studentEnrollmentId] = {
-          status: s.status || "PRESENT",
-          notes: s.notes || "",
-        };
-      });
-      return initial;
-    }
-  );
+  const buildRecordsMap = (rows: StudentRow[]) => {
+    const initial: Record<string, { status: AttendanceStatus; notes: string }> = {};
+    rows.forEach((s) => {
+      initial[s.studentEnrollmentId] = {
+        status: s.status || "PRESENT",
+        notes: s.notes || "",
+      };
+    });
+    return initial;
+  };
+
+  const [records, setRecords] = React.useState<
+    Record<string, { status: AttendanceStatus; notes: string }>
+  >(() => buildRecordsMap(students));
+  const [prevStudents, setPrevStudents] = React.useState(students);
   const [isSaving, setIsSaving] = React.useState(false);
+
+  if (students !== prevStudents) {
+    setPrevStudents(students);
+    setRecords(buildRecordsMap(students));
+  }
 
   const handleStatusChange = (enrollmentId: string, status: AttendanceStatus) => {
     setRecords((prev) => ({
@@ -65,10 +73,10 @@ export function BulkAttendanceTable({
 
   const markAllPresent = () => {
     setRecords((prev) => {
-      const updated = { ...prev };
-      Object.keys(updated).forEach((id) => {
-        updated[id].status = "PRESENT";
-      });
+      const updated: Record<string, { status: AttendanceStatus; notes: string }> = {};
+      for (const [id, entry] of Object.entries(prev)) {
+        updated[id] = { ...entry, status: "PRESENT" };
+      }
       return updated;
     });
     toast.info("Seluruh praktikan ditandai HADIR", {

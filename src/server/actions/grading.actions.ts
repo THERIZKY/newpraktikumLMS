@@ -23,6 +23,60 @@ export async function saveGradeScoreAction(formData: {
     throw new Error("Akses ditolak.");
   }
 
+  if (!Number.isFinite(formData.score) || formData.score < 0) {
+    throw new Error("Skor nilai harus berupa angka >= 0.");
+  }
+
+  const [enrollment, component] = await Promise.all([
+    prisma.studentEnrollment.findUnique({
+      where: { id: formData.studentEnrollmentId },
+      include: {
+        practicumClass: {
+          include: {
+            practicum: {
+              include: { laboratory: { select: { adminId: true } } },
+            },
+            assistantAssignments: { select: { assistantId: true } },
+          },
+        },
+      },
+    }),
+    prisma.gradingComponent.findUnique({
+      where: { id: formData.gradingComponentId },
+      select: { id: true, practicumId: true, maxScore: true },
+    }),
+  ]);
+
+  if (!enrollment || !component) {
+    throw new Error("Data praktikan atau komponen penilaian tidak ditemukan.");
+  }
+
+  const practicumId = enrollment.practicumClass.practicumId;
+  if (component.practicumId !== practicumId || practicumId !== formData.practicumId) {
+    throw new Error("Komponen penilaian tidak cocok dengan praktikum mahasiswa.");
+  }
+
+  const maxScore = Number(component.maxScore) || 100;
+  if (formData.score > maxScore) {
+    throw new Error(`Skor tidak boleh melebihi skor maksimal komponen (${maxScore}).`);
+  }
+
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    enrollment.practicumClass.practicum.laboratory.adminId !== session.user.id
+  ) {
+    throw new Error("Anda hanya dapat menilai praktikum pada laboratorium yang Anda kelola.");
+  }
+
+  if (
+    session.user.role === "ASSISTANT" &&
+    !enrollment.practicumClass.assistantAssignments.some(
+      (a) => a.assistantId === session.user.id
+    )
+  ) {
+    throw new Error("Anda hanya dapat menilai mahasiswa pada kelas yang Anda ampu.");
+  }
+
   // Find existing grade for this component (and session if per-session)
   const existing = await prisma.grade.findFirst({
     where: {
@@ -38,7 +92,7 @@ export async function saveGradeScoreAction(formData: {
       where: { id: existing.id },
       data: {
         score: formData.score,
-        feedback: formData.feedback || existing.feedback,
+        feedback: formData.feedback !== undefined ? formData.feedback : existing.feedback,
         gradedBy: session.user.id,
         gradedAt: new Date(),
       },
@@ -56,11 +110,15 @@ export async function saveGradeScoreAction(formData: {
     });
   }
 
-  if (formData.classId) {
-    updateTag(`grades-class-${formData.classId}`);
-  }
-  updateTag(`practicum-${formData.practicumId}`);
-  revalidateTag(`practicum-${formData.practicumId}`, "max");
+  const resolvedClassId = formData.classId || enrollment.practicumClassId;
+  updateTag(`grades-class-${resolvedClassId}`);
+  updateTag(`grades-practicum-${practicumId}`);
+  updateTag(`grading-matrix-${practicumId}`);
+  updateTag(`practicum-${practicumId}`);
+  revalidateTag(`practicum-${practicumId}`, "max");
+  revalidateTag(`grades-practicum-${practicumId}`, "max");
+  revalidateTag(`student-grades-${enrollment.studentId}`, "max");
+  revalidateTag(`student-dashboard-${enrollment.studentId}`, "max");
 
   return { success: true, data: sanitizeData(grade) };
 }
@@ -77,12 +135,41 @@ export async function publishFinalGradesAction(formData: {
     throw new Error("Hanya Kepala Laboratorium atau System Admin yang berhak mempublikasikan nilai akhir.");
   }
 
+  const practicum = await prisma.practicum.findUnique({
+    where: { id: formData.practicumId },
+    include: { laboratory: { select: { adminId: true } } },
+  });
+  if (!practicum) {
+    throw new Error("Praktikum tidak ditemukan.");
+  }
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    practicum.laboratory.adminId !== session.user.id
+  ) {
+    throw new Error("Anda hanya dapat mempublikasikan nilai pada laboratorium yang Anda kelola.");
+  }
+
+  const validEnrollments = await prisma.studentEnrollment.findMany({
+    where: {
+      id: { in: formData.enrollmentIds },
+      practicumClass: { practicumId: formData.practicumId },
+    },
+    select: { id: true, studentId: true, practicumClassId: true },
+  });
+
+  if (validEnrollments.length === 0) {
+    throw new Error("Tidak ada praktikan valid yang dipilih untuk dipublikasikan.");
+  }
+
   const results = [];
-  for (const enrId of formData.enrollmentIds) {
-    const calc = await calculateStudentGrade(enrId);
+  const affectedStudentIds = new Set<string>();
+  const affectedClassIds = new Set<string>();
+
+  for (const enr of validEnrollments) {
+    const calc = await calculateStudentGrade(enr.id);
 
     const published = await prisma.publishedGrade.upsert({
-      where: { studentEnrollmentId: enrId },
+      where: { studentEnrollmentId: enr.id },
       update: {
         finalScore: calc.finalScore,
         letterGrade: calc.letterGrade,
@@ -91,7 +178,7 @@ export async function publishFinalGradesAction(formData: {
         publishedAt: new Date(),
       },
       create: {
-        studentEnrollmentId: enrId,
+        studentEnrollmentId: enr.id,
         finalScore: calc.finalScore,
         letterGrade: calc.letterGrade,
         gradePoint: calc.gradePoint,
@@ -100,22 +187,22 @@ export async function publishFinalGradesAction(formData: {
       },
     });
 
-    // Notify student
     await prisma.notification.create({
       data: {
         userId: calc.studentId,
-        title: "Nilai Akhir Praktikum Telah Dipublikasikan",
-        message: `Nilai akhir Anda telah resmi dipublikasikan dengan Skor: ${calc.finalScore.toFixed(2)}, Huruf: ${calc.letterGrade} (${calc.gradePoint.toFixed(2)}).`,
+        title: `Nilai Akhir Dipublikasikan: ${practicum.code}`,
+        message: `Nilai akhir ${practicum.name} telah resmi dipublikasikan dengan Skor: ${calc.finalScore.toFixed(2)}, Huruf: ${calc.letterGrade} (${calc.gradePoint.toFixed(2)}).`,
         type: "GRADE",
         referenceType: "published_grade",
         referenceId: published.id,
       },
     });
 
+    affectedStudentIds.add(calc.studentId);
+    affectedClassIds.add(enr.practicumClassId);
     results.push(published);
   }
 
-  // Audit Log
   await prisma.auditLog.create({
     data: {
       userId: session.user.id,
@@ -127,8 +214,20 @@ export async function publishFinalGradesAction(formData: {
   });
 
   updateTag(`practicum-${formData.practicumId}`);
-  updateTag("student-dashboard");
+  updateTag(`grading-matrix-${formData.practicumId}`);
+  updateTag(`grades-practicum-${formData.practicumId}`);
+  updateTag("audit-logs");
   revalidateTag(`practicum-${formData.practicumId}`, "max");
+  revalidateTag("audit-logs", "max");
+
+  for (const classId of affectedClassIds) {
+    updateTag(`grades-class-${classId}`);
+  }
+  for (const studentId of affectedStudentIds) {
+    revalidateTag(`student-dashboard-${studentId}`, "max");
+    revalidateTag(`student-grades-${studentId}`, "max");
+    revalidateTag(`notifications-${studentId}`, "max");
+  }
 
   return { success: true, count: results.length };
 }

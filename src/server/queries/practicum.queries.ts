@@ -35,13 +35,18 @@ export async function getPracticums(options?: {
         },
       }),
       ...(options?.studentId && {
-        classes: {
-          some: {
-            studentEnrollments: {
-              some: { studentId: options.studentId, status: "ACTIVE" },
+        OR: [
+          { participants: { some: { studentId: options.studentId } } },
+          {
+            classes: {
+              some: {
+                studentEnrollments: {
+                  some: { studentId: options.studentId, status: "ACTIVE" },
+                },
+              },
             },
           },
-        },
+        ],
       }),
       isActive: true,
     },
@@ -55,7 +60,7 @@ export async function getPracticums(options?: {
       gradingComponents: {
         orderBy: { order: "asc" },
       },
-      _count: { select: { assignments: true, classes: true } },
+      _count: { select: { assignments: true, classes: true, participants: true } },
     },
     orderBy: { code: "asc" },
   });
@@ -66,12 +71,34 @@ export async function getPracticums(options?: {
 export async function getPracticumById(practicumId: string) {
   "use cache";
   cacheLife("practicum_catalog");
-  cacheTag("practicums", `practicum-${practicumId}`, `grading-schema-${practicumId}`);
+  cacheTag(
+    "practicums",
+    `practicum-${practicumId}`,
+    `practicum-participants-${practicumId}`,
+    `grading-schema-${practicumId}`,
+    "users-list"
+  );
 
   const practicum = await prisma.practicum.findUnique({
     where: { id: practicumId },
     include: {
       laboratory: true,
+      participants: {
+        include: {
+          student: {
+            select: {
+              id: true,
+              username: true,
+              fullName: true,
+              nim: true,
+              email: true,
+              phone: true,
+              isActive: true,
+            },
+          },
+        },
+        orderBy: { student: { nim: "asc" } },
+      },
       gradingComponents: {
         orderBy: { order: "asc" },
       },
@@ -89,11 +116,20 @@ export async function getPracticumById(practicumId: string) {
             where: { status: "ACTIVE" },
             select: { studentId: true },
           },
-          _count: { select: { studentEnrollments: true, sessions: true } },
+          _count: {
+            select: {
+              studentEnrollments: { where: { status: "ACTIVE" } },
+              sessions: true,
+            },
+          },
         },
         orderBy: { name: "asc" },
       },
       assignments: {
+        include: {
+          session: { select: { sessionNumber: true, title: true } },
+          _count: { select: { submissions: true } },
+        },
         orderBy: { deadline: "asc" },
       },
     },
@@ -102,29 +138,94 @@ export async function getPracticumById(practicumId: string) {
   return sanitizeData(practicum);
 }
 
-export async function getAvailableStudentsForClass(classId: string) {
+/**
+ * Students registered on the System Admin page (role=STUDENT, active)
+ * who have NOT yet been added to this Practicum by the Lab Admin.
+ */
+export async function getSystemStudentsAvailableForPracticum(practicumId: string) {
   "use cache";
   cacheLife("dashboard_stats");
-  cacheTag(`class-students-${classId}`, "users-list");
+  cacheTag(`practicum-participants-${practicumId}`, `practicum-${practicumId}`, "users-list");
 
-  const enrolled = await prisma.studentEnrollment.findMany({
-    where: { practicumClassId: classId },
+  const existing = await prisma.practicumParticipant.findMany({
+    where: { practicumId },
     select: { studentId: true },
   });
-  const enrolledIds = enrolled.map((e) => e.studentId);
+  const existingIds = existing.map((p) => p.studentId);
 
   const students = await prisma.user.findMany({
     where: {
       role: "STUDENT",
       isActive: true,
-      id: { notIn: enrolledIds },
+      id: { notIn: existingIds },
     },
-    select: { id: true, fullName: true, nim: true },
-    orderBy: { nim: "asc" },
-    take: 50,
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      nim: true,
+      email: true,
+      phone: true,
+    },
+    orderBy: [{ nim: "asc" }, { fullName: "asc" }],
   });
 
   return sanitizeData(students);
+}
+
+/**
+ * Students eligible for enrollment into a Class Shift:
+ * ONLY students already added to this Practicum (PracticumParticipant)
+ * who are NOT yet actively enrolled in any class shift of this Practicum.
+ */
+export async function getAvailableStudentsForClass(classId: string) {
+  "use cache";
+  cacheLife("dashboard_stats");
+  cacheTag(`class-students-${classId}`, "users-list");
+
+  const pClass = await prisma.practicumClass.findUnique({
+    where: { id: classId },
+    select: { id: true, practicumId: true },
+  });
+
+  if (!pClass) return [];
+
+  cacheTag(
+    `practicum-participants-${pClass.practicumId}`,
+    `practicum-${pClass.practicumId}`
+  );
+
+  const activeInPracticum = await prisma.studentEnrollment.findMany({
+    where: {
+      practicumClass: { practicumId: pClass.practicumId },
+      status: "ACTIVE",
+    },
+    select: { studentId: true },
+  });
+  const enrolledIds = activeInPracticum.map((e) => e.studentId);
+
+  const participants = await prisma.practicumParticipant.findMany({
+    where: {
+      practicumId: pClass.practicumId,
+      studentId: { notIn: enrolledIds },
+      student: { role: "STUDENT", isActive: true },
+    },
+    include: {
+      student: {
+        select: { id: true, username: true, fullName: true, nim: true, email: true },
+      },
+    },
+    orderBy: { student: { nim: "asc" } },
+  });
+
+  return sanitizeData(
+    participants.map((p) => ({
+      id: p.student.id,
+      fullName: p.student.fullName,
+      nim: p.student.nim || p.student.username,
+      email: p.student.email,
+    }))
+  );
 }
 
 export async function getAvailableAssistantsForClass(classId: string) {

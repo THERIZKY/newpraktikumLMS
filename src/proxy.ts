@@ -10,8 +10,11 @@ export async function proxy(request: NextRequest) {
   const isPublic = publicRoutes.some((route) => pathname.startsWith(route));
 
   if (!session && !isPublic && !pathname.startsWith("/_next")) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
     const loginUrl = new URL("/login", request.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    loginUrl.searchParams.set("callbackUrl", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
 

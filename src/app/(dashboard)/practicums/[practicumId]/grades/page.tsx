@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPracticumGradingMatrix } from "@/server/services/grading.service";
@@ -32,7 +32,10 @@ async function PracticumGradesContent({
   const userId = session?.user?.id;
 
   const matrix = await getPracticumGradingMatrix(practicumId);
-  const { practicum, components, students } = matrix;
+  if (!matrix) {
+    notFound();
+  }
+  const { practicum, components, gradeLetters, students } = matrix;
 
   if (userRole === "LAB_ADMIN" && practicum.laboratory.adminId !== userId) {
     redirect("/grades");
@@ -119,14 +122,22 @@ async function PracticumGradesContent({
             id: string;
             name: string;
             weight: unknown;
+            maxScore: unknown;
             isPerSession: boolean;
           }) => ({
             id: c.id,
             name: c.name,
             weight: Number(c.weight),
+            maxScore: Number(c.maxScore) || 100,
             isPerSession: c.isPerSession,
           })
         )}
+        gradeLetters={gradeLetters.map((gl) => ({
+          letter: gl.letter,
+          minScore: Number(gl.minScore),
+          maxScore: Number(gl.maxScore),
+          gradePoint: Number(gl.gradePoint),
+        }))}
         initialStudents={displayStudents}
         canPublish={canPublish}
         canEditScores={canEditScores}

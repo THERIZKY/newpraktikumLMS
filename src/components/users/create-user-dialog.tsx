@@ -2,7 +2,15 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,31 +19,61 @@ import { toast } from "sonner";
 import { UserPlus, Loader2 } from "lucide-react";
 import { UserRole } from "@prisma/client";
 
-export function CreateUserDialog() {
+export function CreateUserDialog({
+  defaultRole = "STUDENT",
+  buttonLabel = "Tambah Pengguna",
+}: {
+  defaultRole?: UserRole;
+  buttonLabel?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
+  const [role, setRole] = React.useState<UserRole>(defaultRole);
+  const [prevDefaultRole, setPrevDefaultRole] = React.useState<UserRole>(defaultRole);
   const [username, setUsername] = React.useState("");
   const [fullName, setFullName] = React.useState("");
   const [nim, setNim] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [phone, setPhone] = React.useState("");
-  const [role, setRole] = React.useState<UserRole>("STUDENT");
   const [password, setPassword] = React.useState("password123");
   const [isLoading, setIsLoading] = React.useState(false);
 
+  if (defaultRole !== prevDefaultRole) {
+    setPrevDefaultRole(defaultRole);
+    setRole(defaultRole);
+  }
+
+  const resetForm = () => {
+    setUsername("");
+    setFullName("");
+    setNim("");
+    setEmail("");
+    setPhone("");
+    setRole(defaultRole);
+    setPassword("password123");
+  };
+
+  const handleNimChange = (val: string) => {
+    setNim(val);
+    if (role === "STUDENT" && (!username || username === nim)) {
+      setUsername(val);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!username || !fullName) {
-      toast.error("Username dan Nama Lengkap wajib diisi");
+    const resolvedUsername = username.trim() || nim.trim();
+    if (!resolvedUsername || !fullName.trim()) {
+      toast.error("Username/NIM dan Nama Lengkap wajib diisi");
       return;
     }
 
     setIsLoading(true);
     try {
       await createUserAction({
-        username,
+        username: resolvedUsername,
         fullName,
-        nim: nim || undefined,
+        nim: nim || (role === "STUDENT" ? resolvedUsername : undefined),
         email: email || undefined,
         phone: phone || undefined,
         role,
@@ -46,10 +84,7 @@ export function CreateUserDialog() {
         description: `Akun ${fullName} (${role}) telah aktif.`,
       });
       setOpen(false);
-      setUsername("");
-      setFullName("");
-      setNim("");
-      setEmail("");
+      resetForm();
       router.refresh();
     } catch (err: unknown) {
       toast.error((err as Error).message || "Gagal membuat pengguna");
@@ -58,12 +93,20 @@ export function CreateUserDialog() {
     }
   };
 
+  const showNimField = role === "STUDENT" || role === "ASSISTANT";
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (nextOpen) setRole(defaultRole);
+      }}
+    >
       <DialogTrigger asChild>
         <Button size="sm" className="text-xs">
           <UserPlus className="h-3.5 w-3.5 mr-1" />
-          Tambah Pengguna
+          {buttonLabel}
         </Button>
       </DialogTrigger>
       <DialogContent>
@@ -71,10 +114,10 @@ export function CreateUserDialog() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <UserPlus className="h-4 w-4 text-primary" />
-              Tambah Akun Pengguna Baru
+              Tambah Akun Pengguna Baru (Satuan)
             </DialogTitle>
             <DialogDescription>
-              Buat akun dengan hak akses System Admin, Lab Admin, Asisten, atau Praktikan.
+              Buat akun tunggal untuk Praktikan, Asisten Praktikum, Admin Lab, atau System Admin.
             </DialogDescription>
           </DialogHeader>
 
@@ -86,11 +129,11 @@ export function CreateUserDialog() {
                   id="user-role"
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full rounded border border-border bg-background px-3 py-2 text-xs font-mono"
+                  className="w-full h-9 rounded border border-border bg-background px-3 py-1.5 text-xs font-mono"
                 >
                   <option value="STUDENT">STUDENT (Praktikan)</option>
-                  <option value="ASSISTANT">ASSISTANT (Asprak)</option>
-                  <option value="LAB_ADMIN">LAB_ADMIN (Kepala Lab)</option>
+                  <option value="ASSISTANT">ASSISTANT (Asisten Lab)</option>
+                  <option value="LAB_ADMIN">LAB_ADMIN (Admin Lab)</option>
                   <option value="SYSTEM_ADMIN">SYSTEM_ADMIN (Super Admin)</option>
                 </select>
               </div>
@@ -99,10 +142,10 @@ export function CreateUserDialog() {
                 <Label htmlFor="user-username">Username Login</Label>
                 <Input
                   id="user-username"
-                  placeholder="Contoh: ahmad.f"
+                  placeholder={role === "STUDENT" ? "Otomatis dari NIM / isi manual" : "Contoh: asprak2 / labadmin2"}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  required
+                  required={!showNimField || !nim}
                   className="font-mono text-xs"
                 />
               </div>
@@ -119,17 +162,22 @@ export function CreateUserDialog() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="user-nim">NIM (Nomor Induk Mahasiswa)</Label>
-                <Input
-                  id="user-nim"
-                  placeholder="21120120140001"
-                  value={nim}
-                  onChange={(e) => setNim(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
+            <div className={showNimField ? "grid grid-cols-2 gap-3" : "space-y-1.5"}>
+              {showNimField && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="user-nim">
+                    NIM {role === "STUDENT" ? "(Wajib)" : "(NIM Mahasiswa Asprak)"}
+                  </Label>
+                  <Input
+                    id="user-nim"
+                    placeholder="21120120140001"
+                    value={nim}
+                    onChange={(e) => handleNimChange(e.target.value)}
+                    required={role === "STUDENT"}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <Label htmlFor="user-phone">Nomor Telepon / WhatsApp</Label>
@@ -159,6 +207,7 @@ export function CreateUserDialog() {
               <Input
                 id="user-pass"
                 type="text"
+                minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required

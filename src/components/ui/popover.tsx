@@ -20,12 +20,33 @@ export function Popover({
   onOpenChange?: (open: boolean) => void;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const containerRef = React.useRef<HTMLDivElement>(null);
   const isOpen = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
   const setOpen = onOpenChange || setUncontrolledOpen;
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    function handleClickOutside(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen, setOpen]);
+
   return (
     <PopoverContext.Provider value={{ open: isOpen, setOpen }}>
-      <div className="relative inline-block text-left">{children}</div>
+      <div ref={containerRef} className="relative inline-block text-left">
+        {children}
+      </div>
     </PopoverContext.Provider>
   );
 }
@@ -81,27 +102,10 @@ export function PopoverContent({
   const ctx = React.useContext(PopoverContext);
   if (!ctx) throw new Error("PopoverContent must be used within Popover");
 
-  const ref = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        ctx?.setOpen(false);
-      }
-    }
-    if (ctx?.open) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [ctx]);
-
   if (!ctx.open) return null;
 
   return (
     <div
-      ref={ref}
       className={cn(
         "absolute z-50 mt-2 w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-lg outline-none animate-in fade-in-0 zoom-in-95",
         align === "end" && "right-0",

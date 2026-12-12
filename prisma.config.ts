@@ -1,11 +1,15 @@
-// Load .env if not already loaded in process.env
-try {
-  process.loadEnvFile();
-} catch {
-  // Ignore if .env doesn't exist
+// Load env files in Next.js precedence order without overriding existing process.env
+for (const envFile of [".env.local", ".env"]) {
+  try {
+    process.loadEnvFile(envFile);
+  } catch {
+    // Ignore if env file doesn't exist
+  }
 }
 
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
+
+const datasourceUrl = process.env.DIRECT_URL || process.env.DATABASE_URL;
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
@@ -13,7 +17,5 @@ export default defineConfig({
     path: "prisma/migrations",
     seed: "node prisma/seed.mjs",
   },
-  datasource: {
-    url: env("DIRECT_URL") || env("DATABASE_URL"),
-  },
+  ...(datasourceUrl ? { datasource: { url: datasourceUrl } } : {}),
 });

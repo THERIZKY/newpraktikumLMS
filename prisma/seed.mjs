@@ -1,7 +1,9 @@
-try {
-  process.loadEnvFile();
-} catch {
-  // Ignore if .env doesn't exist
+for (const envFile of [".env.local", ".env"]) {
+  try {
+    process.loadEnvFile(envFile);
+  } catch {
+    // Ignore if env file doesn't exist
+  }
 }
 
 import { PrismaClient } from "@prisma/client";
@@ -274,7 +276,24 @@ async function main() {
     }
   }
 
-  // 7. Enroll Students and Assign Assistant
+  // 7. Register Practicum Participants (Lab Admin scope), Enroll Students, and Assign Assistant
+  for (const stu of [student1, student2]) {
+    await prisma.practicumParticipant.upsert({
+      where: {
+        practicumId_studentId: {
+          practicumId: practicum.id,
+          studentId: stu.id,
+        },
+      },
+      update: {},
+      create: {
+        practicumId: practicum.id,
+        studentId: stu.id,
+        addedById: labAdmin.id,
+      },
+    });
+  }
+
   await prisma.assistantAssignment.upsert({
     where: {
       assistantId_practicumClassId: {
@@ -336,6 +355,21 @@ async function main() {
         practicumId: practicum.id,
         publishedBy: labAdmin.id,
       },
+    });
+  }
+
+  // Backfill PracticumParticipant for any existing class enrollments
+  const allEnrollments = await prisma.studentEnrollment.findMany({
+    select: { studentId: true, practicumClass: { select: { practicumId: true } } },
+  });
+  if (allEnrollments.length > 0) {
+    await prisma.practicumParticipant.createMany({
+      data: allEnrollments.map((e) => ({
+        practicumId: e.practicumClass.practicumId,
+        studentId: e.studentId,
+        addedById: labAdmin.id,
+      })),
+      skipDuplicates: true,
     });
   }
 

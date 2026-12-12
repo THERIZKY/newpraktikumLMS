@@ -34,7 +34,7 @@ export async function StudentDashboard({
     (s) => s.status === "REVISION_REQUESTED"
   );
 
-  // Compute cumulative GPA from published grades (or default 3.85 preview)
+  // Compute cumulative GPA from published grades
   const publishedGrades = stats.enrollments
     .map((e) => e.publishedGrade)
     .filter((g): g is NonNullable<typeof g> => Boolean(g));
@@ -44,7 +44,7 @@ export async function StudentDashboard({
           publishedGrades.reduce((acc, g) => acc + Number(g.gradePoint), 0) /
           publishedGrades.length
         ).toFixed(2)
-      : "3.85";
+      : "-";
 
   const uniqueLabsCount = new Set(
     stats.enrollments.map((e) => e.practicumClass.practicum.laboratoryId)
@@ -265,10 +265,9 @@ export async function StudentDashboard({
                 const practicum = enr.practicumClass.practicum;
                 const sessions = enr.practicumClass.sessions;
                 const totalSessions = practicum.totalSessions || sessions.length || 10;
-                const activeOrCompletedCount =
-                  sessions.filter(
-                    (s) => s.status === "COMPLETED" || s.status === "IN_PROGRESS"
-                  ).length || 1;
+                const activeOrCompletedCount = sessions.filter(
+                  (s) => s.status === "COMPLETED" || s.status === "IN_PROGRESS"
+                ).length;
                 const progressPct = Math.min(
                   100,
                   Math.round((activeOrCompletedCount / totalSessions) * 100)
@@ -525,7 +524,7 @@ export async function StudentDashboard({
                         </div>
                         <div className="pt-2 mt-1 border-t border-border/60 flex items-center justify-between">
                           <span className="font-mono text-[10px] text-neon-yellow">
-                            Maks {asg.maxFileSizeMb}MB ({asg.allowedFileTypes.join("/")})
+                            Maks {Math.min(asg.maxFileSizeMb, 1)}MB ({asg.allowedFileTypes.join("/")})
                           </span>
                           <Link
                             href="/submissions"

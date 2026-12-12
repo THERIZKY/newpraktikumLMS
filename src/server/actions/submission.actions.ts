@@ -32,21 +32,19 @@ export async function submitAssignmentAction(formData: {
   });
   if (!assignment) throw new Error("Tugas tidak ditemukan.");
 
-  // Resolve student enrollment
-  let enrollmentId = formData.studentEnrollmentId;
-  if (!enrollmentId) {
-    const enrollment = await prisma.studentEnrollment.findFirst({
-      where: {
-        studentId: session.user.id,
-        practicumClass: { practicumId: assignment.practicumId },
-        status: "ACTIVE",
-      },
-    });
-    if (!enrollment) {
-      throw new Error("Anda tidak terdaftar aktif di kelas praktikum ini.");
-    }
-    enrollmentId = enrollment.id;
+  // Always verify enrollment ownership & practicum match
+  const enrollment = await prisma.studentEnrollment.findFirst({
+    where: {
+      ...(formData.studentEnrollmentId ? { id: formData.studentEnrollmentId } : {}),
+      studentId: session.user.id,
+      practicumClass: { practicumId: assignment.practicumId },
+      status: "ACTIVE",
+    },
+  });
+  if (!enrollment) {
+    throw new Error("Anda tidak terdaftar aktif di kelas praktikum ini.");
   }
+  const enrollmentId = enrollment.id;
 
   const now = new Date();
   const isLate = now > assignment.deadline;
@@ -134,6 +132,41 @@ export async function reviewSubmissionAction(formData: {
     throw new Error("Hanya asisten atau admin yang memiliki hak memeriksa tugas.");
   }
 
+  const existing = await prisma.submission.findUnique({
+    where: { id: formData.submissionId },
+    include: {
+      assignment: {
+        include: {
+          practicum: { include: { laboratory: { select: { adminId: true } } } },
+        },
+      },
+      studentEnrollment: {
+        include: {
+          practicumClass: {
+            include: { assistantAssignments: { select: { assistantId: true } } },
+          },
+        },
+      },
+    },
+  });
+  if (!existing) {
+    throw new Error("Data pengumpulan tugas tidak ditemukan.");
+  }
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    existing.assignment.practicum.laboratory.adminId !== session.user.id
+  ) {
+    throw new Error("Anda hanya dapat memeriksa tugas pada laboratorium yang Anda kelola.");
+  }
+  if (
+    session.user.role === "ASSISTANT" &&
+    !existing.studentEnrollment.practicumClass.assistantAssignments.some(
+      (a) => a.assistantId === session.user.id
+    )
+  ) {
+    throw new Error("Anda hanya dapat memeriksa tugas pada kelas yang Anda ampu.");
+  }
+
   const updated = await prisma.submission.update({
     where: { id: formData.submissionId },
     data: {
@@ -163,8 +196,10 @@ export async function reviewSubmissionAction(formData: {
   updateTag("submissions");
   updateTag(`submission-${formData.submissionId}`);
   updateTag(`submissions-assignment-${formData.assignmentId}`);
+  updateTag(`submissions-practicum-${updated.assignment.practicumId}`);
   revalidateTag(`submissions-student-${updated.studentEnrollment.studentId}`, "max");
   revalidateTag(`student-dashboard-${updated.studentEnrollment.studentId}`, "max");
+  revalidateTag(`notifications-${updated.studentEnrollment.studentId}`, "max");
 
   return { success: true, data: updated };
 }

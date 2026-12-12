@@ -3,6 +3,8 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getStudentEnrollmentGrades, getPracticumsGradesOverview } from "@/server/queries/grade.queries";
+import { computeStudentGrade } from "@/lib/grading";
+import { formatWeightPercent } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,7 +43,16 @@ async function GradesContent() {
             publishedList.reduce((acc, g) => acc + Number(g.gradePoint), 0) /
             publishedList.length
           ).toFixed(2)
-        : "3.88";
+        : "-";
+
+    const gpaPredicate =
+      publishedList.length === 0
+        ? "Belum ada nilai terpublikasi"
+        : Number(avgGpa) >= 3.5
+        ? "Predikat Sangat Memuaskan"
+        : Number(avgGpa) >= 3.0
+        ? "Predikat Memuaskan"
+        : "Perlu Peningkatan";
 
     let totalAtt = 0;
     let presentAtt = 0;
@@ -75,7 +86,7 @@ async function GradesContent() {
             </div>
             <div className="mt-3 pt-2 border-t border-border/60 text-[11px] font-mono text-secondary flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
-              <span>Predikat Sangat Memuaskan</span>
+              <span>{gpaPredicate}</span>
             </div>
           </div>
 
@@ -169,6 +180,22 @@ async function GradesContent() {
             const practicum = enr.practicumClass.practicum;
             const grade = enr.publishedGrade;
             const components = practicum.gradingComponents;
+            const hasRecordedGrades = enr.grades.length > 0;
+            const progressive = hasRecordedGrades
+              ? computeStudentGrade({
+                  studentEnrollmentId: enr.id,
+                  student: {
+                    id: session.user.id,
+                    fullName: session.user.fullName,
+                    nim: session.user.nim,
+                  },
+                  className: enr.practicumClass.name,
+                  gradingComponents: components,
+                  gradeLetters: practicum.gradeLetters,
+                  grades: enr.grades,
+                  isPublished: Boolean(grade),
+                })
+              : null;
 
             return (
               <div
@@ -202,7 +229,11 @@ async function GradesContent() {
                         {grade ? "Nilai Akhir" : "Estimasi Skor"}
                       </div>
                       <div className="font-headline font-extrabold text-xl text-primary tabular-numbers">
-                        {grade ? Number(grade.finalScore).toFixed(2) : "88.40"}
+                        {grade
+                          ? Number(grade.finalScore).toFixed(2)
+                          : progressive
+                          ? progressive.finalScore.toFixed(2)
+                          : "-"}
                       </div>
                     </div>
                     <div className="h-8 w-px bg-border" />
@@ -211,7 +242,11 @@ async function GradesContent() {
                         Huruf Mutu
                       </div>
                       <div className="font-headline font-extrabold text-xl text-secondary">
-                        {grade ? grade.letterGrade : "A"}
+                        {grade
+                          ? grade.letterGrade
+                          : progressive
+                          ? progressive.letterGrade
+                          : "-"}
                       </div>
                     </div>
                   </div>
@@ -219,19 +254,20 @@ async function GradesContent() {
 
                 {components.length > 0 && (
                   <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {components.map((comp, idx) => {
+                    {components.map((comp) => {
                       const compGrades = enr.grades.filter(
                         (sg) => sg.gradingComponentId === comp.id
                       );
-                      const avgCompScore =
-                        compGrades.length > 0
-                          ? compGrades.reduce((a, b) => a + Number(b.score), 0) /
-                            compGrades.length
-                          : 85 + ((idx * 4) % 12);
-                      const pct = Math.min(
-                        100,
-                        Math.round((avgCompScore / Number(comp.maxScore || 100)) * 100)
+                      const compResult = progressive?.components.find(
+                        (c) => c.componentId === comp.id
                       );
+                      const hasCompScore = compGrades.length > 0 && compResult;
+                      const rawScore = hasCompScore ? compResult.rawScore : null;
+                      const maxScore = Number(comp.maxScore || 100);
+                      const pct =
+                        rawScore !== null
+                          ? Math.min(100, Math.round((rawScore / maxScore) * 100))
+                          : 0;
 
                       return (
                         <div
@@ -244,14 +280,16 @@ async function GradesContent() {
                                 {comp.name}
                               </span>
                               <Badge variant="neonCyan" className="text-[10px] font-mono shrink-0">
-                                {Math.round(Number(comp.weight) * 100)}% Bobot
+                                {formatWeightPercent(comp.weight)}% Bobot
                               </Badge>
                             </div>
                             <div className="mt-2 text-2xl font-headline font-bold text-foreground tabular-numbers">
-                              {avgCompScore.toFixed(2)}
+                              {rawScore !== null ? rawScore.toFixed(2) : "-"}
                             </div>
                             <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                              {comp.isPerSession
+                              {rawScore === null
+                                ? "Belum dinilai asisten"
+                                : comp.isPerSession
                                 ? `Agregasi Sesi (${comp.aggregationMethod || "AVERAGE"})`
                                 : "Evaluasi Akhir Praktikum"}
                             </p>

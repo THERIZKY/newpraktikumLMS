@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { reviewSubmissionAction, submitAssignmentAction } from "@/server/actions/submission.actions";
+import { reviewSubmissionAction } from "@/server/actions/submission.actions";
 import { toast } from "sonner";
 import { FileText, Download, CheckCircle, AlertTriangle, XCircle, Loader2, UploadCloud } from "lucide-react";
 import { formatDateTime } from "@/lib/utils";
@@ -60,9 +60,6 @@ export function SubmissionDrawer({
     setReviewNotes(submission.reviewNotes || "");
     setFile(null);
     setRevisionNotes("");
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
     if (
       submission.status === "ACCEPTED" ||
       submission.status === "REVISION_REQUESTED" ||
@@ -366,6 +363,7 @@ export function SubmissionDrawer({
                     </span>
                   </div>
                   <Input
+                    key={submission.id}
                     id="student-file-input"
                     ref={fileInputRef}
                     type="file"

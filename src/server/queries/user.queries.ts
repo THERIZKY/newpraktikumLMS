@@ -8,19 +8,36 @@ export async function getUsers(role?: string, search?: string) {
   cacheLife("dashboard_stats");
   cacheTag("users-list");
 
+  const validRole =
+    role && Object.values(UserRole).includes(role as UserRole)
+      ? (role as UserRole)
+      : undefined;
+
   const users = await prisma.user.findMany({
     where: {
-      ...(role && { role: role as UserRole }),
+      ...(validRole && { role: validRole }),
       ...(search && {
         OR: [
           { fullName: { contains: search, mode: "insensitive" } },
           { username: { contains: search, mode: "insensitive" } },
           { nim: { contains: search, mode: "insensitive" } },
+          { email: { contains: search, mode: "insensitive" } },
         ],
       }),
     },
-    orderBy: [{ role: "asc" }, { fullName: "asc" }],
-    take: 100,
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      nim: true,
+      email: true,
+      phone: true,
+      role: true,
+      isActive: true,
+      lastLoginAt: true,
+      createdAt: true,
+    },
+    orderBy: [{ role: "asc" }, { nim: "asc" }, { fullName: "asc" }],
   });
 
   return sanitizeData(users);

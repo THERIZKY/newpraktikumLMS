@@ -21,10 +21,26 @@ export async function createAnnouncementAction(formData: {
     throw new Error("Akses ditolak.");
   }
 
+  const title = formData.title.trim();
+  const content = formData.content.trim();
+  if (!title || !content) {
+    throw new Error("Judul dan isi pengumuman wajib diisi.");
+  }
+
+  if (session.user.role === "LAB_ADMIN" && formData.laboratoryId) {
+    const lab = await prisma.laboratory.findUnique({
+      where: { id: formData.laboratoryId },
+      select: { adminId: true },
+    });
+    if (!lab || lab.adminId !== session.user.id) {
+      throw new Error("Anda hanya dapat menyiarkan pengumuman untuk laboratorium yang Anda kelola.");
+    }
+  }
+
   const ann = await prisma.announcement.create({
     data: {
-      title: formData.title,
-      content: formData.content,
+      title,
+      content,
       priority: formData.priority || "NORMAL",
       laboratoryId: formData.laboratoryId || null,
       practicumId: formData.practicumId || null,
@@ -44,10 +60,14 @@ export async function createAnnouncementAction(formData: {
   });
 
   updateTag("announcements");
+  updateTag("audit-logs");
+  updateTag("system-stats");
   if (formData.laboratoryId) {
     updateTag(`announcements-lab-${formData.laboratoryId}`);
+    updateTag(`lab-${formData.laboratoryId}`);
   }
   revalidateTag("announcements", "max");
+  revalidateTag("audit-logs", "max");
 
   return { success: true, data: ann };
 }

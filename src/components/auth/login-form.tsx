@@ -13,7 +13,12 @@ import { Terminal, Shield, Sparkles, Key, User, ArrowRight, Loader2 } from "luci
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const rawCallbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  // Prevent open redirect to external domains
+  const callbackUrl =
+    rawCallbackUrl.startsWith("/") && !rawCallbackUrl.startsWith("//")
+      ? rawCallbackUrl
+      : "/dashboard";
 
   const [identifier, setIdentifier] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -35,8 +40,11 @@ export function LoginForm() {
       });
 
       if (res?.error) {
-        toast.error("Autentikasi Gagal", {
-          description: "Kombinasi kredensial tidak cocok atau akun tidak aktif.",
+        const isInactive = res.code === "account_inactive";
+        toast.error(isInactive ? "Akun Dinonaktifkan" : "Autentikasi Gagal", {
+          description: isInactive
+            ? "Akun Anda dinonaktifkan. Silakan hubungi Administrator."
+            : "Kombinasi kredensial tidak cocok atau akun tidak aktif.",
         });
       } else {
         toast.success("Login Berhasil", {
@@ -99,9 +107,18 @@ export function LoginForm() {
                 <Key className="h-3.5 w-3.5 text-primary" />
                 Password
               </Label>
-              <span className="text-[11px] text-muted-foreground hover:text-primary cursor-pointer">
+              <button
+                type="button"
+                onClick={() =>
+                  toast.info("Reset Password", {
+                    description:
+                      "Silakan hubungi System Admin atau Kepala Laboratorium untuk mereset kata sandi akun Anda.",
+                  })
+                }
+                className="text-[11px] text-muted-foreground hover:text-primary cursor-pointer"
+              >
                 Lupa Password?
-              </span>
+              </button>
             </div>
             <Input
               id="password"

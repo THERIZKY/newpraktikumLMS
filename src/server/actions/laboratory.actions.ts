@@ -15,11 +15,17 @@ export async function createLaboratoryAction(formData: {
     throw new Error("Hanya System Admin yang memiliki izin membuat laboratorium.");
   }
 
+  const normalizedCode = formData.code.trim().toUpperCase();
+  const normalizedName = formData.name.trim();
+  if (!normalizedCode || !normalizedName) {
+    throw new Error("Nama dan Kode Laboratorium wajib diisi.");
+  }
+
   const existing = await prisma.laboratory.findUnique({
-    where: { code: formData.code },
+    where: { code: normalizedCode },
   });
   if (existing) {
-    throw new Error(`Laboratorium dengan kode ${formData.code} sudah ada.`);
+    throw new Error(`Laboratorium dengan kode ${normalizedCode} sudah ada.`);
   }
 
   if (formData.adminId) {
@@ -34,9 +40,9 @@ export async function createLaboratoryAction(formData: {
 
   const lab = await prisma.laboratory.create({
     data: {
-      name: formData.name,
-      code: formData.code.toUpperCase(),
-      description: formData.description,
+      name: normalizedName,
+      code: normalizedCode,
+      description: formData.description?.trim() || null,
       adminId: formData.adminId || null,
     },
   });
@@ -53,7 +59,13 @@ export async function createLaboratoryAction(formData: {
   });
 
   updateTag("labs");
+  updateTag("system-stats");
+  updateTag("audit-logs");
+  if (lab.adminId) {
+    revalidateTag(`lab-admin-stats-${lab.adminId}`, "max");
+  }
   revalidateTag("labs", "max");
+  revalidateTag("audit-logs", "max");
 
   return { success: true, data: lab };
 }
@@ -83,9 +95,30 @@ export async function updateLaboratoryAction(formData: {
     throw new Error("Akses ditolak: Anda hanya dapat mengelola laboratorium yang ditugaskan kepada Anda.");
   }
 
-  if (formData.adminId) {
+  const normalizedCode = formData.code.trim().toUpperCase();
+  const normalizedName = formData.name.trim();
+  if (!normalizedCode || !normalizedName) {
+    throw new Error("Nama dan Kode Laboratorium wajib diisi.");
+  }
+
+  if (normalizedCode !== oldLab.code) {
+    const duplicate = await prisma.laboratory.findUnique({
+      where: { code: normalizedCode },
+    });
+    if (duplicate) {
+      throw new Error(`Laboratorium dengan kode ${normalizedCode} sudah digunakan.`);
+    }
+  }
+
+  // Only SYSTEM_ADMIN may reassign or unassign a laboratory head
+  const nextAdminId =
+    session.user.role === "SYSTEM_ADMIN"
+      ? formData.adminId || null
+      : oldLab.adminId;
+
+  if (session.user.role === "SYSTEM_ADMIN" && nextAdminId) {
     const adminUser = await prisma.user.findUnique({
-      where: { id: formData.adminId },
+      where: { id: nextAdminId },
       select: { role: true, isActive: true },
     });
     if (!adminUser || adminUser.role !== "LAB_ADMIN") {
@@ -96,10 +129,10 @@ export async function updateLaboratoryAction(formData: {
   const updated = await prisma.laboratory.update({
     where: { id: formData.labId },
     data: {
-      name: formData.name,
-      code: formData.code.toUpperCase(),
-      description: formData.description,
-      adminId: formData.adminId || null,
+      name: normalizedName,
+      code: normalizedCode,
+      description: formData.description !== undefined ? formData.description.trim() || null : oldLab.description,
+      adminId: nextAdminId,
       isActive: formData.isActive !== undefined ? formData.isActive : oldLab.isActive,
     },
   });
@@ -118,15 +151,17 @@ export async function updateLaboratoryAction(formData: {
 
   updateTag("labs");
   updateTag(`lab-${formData.labId}`);
+  updateTag("audit-logs");
   if (oldLab.adminId) {
     updateTag(`lab-admin-stats-${oldLab.adminId}`);
     revalidateTag(`lab-admin-stats-${oldLab.adminId}`, "max");
   }
-  if (formData.adminId && formData.adminId !== oldLab.adminId) {
-    updateTag(`lab-admin-stats-${formData.adminId}`);
-    revalidateTag(`lab-admin-stats-${formData.adminId}`, "max");
+  if (nextAdminId && nextAdminId !== oldLab.adminId) {
+    updateTag(`lab-admin-stats-${nextAdminId}`);
+    revalidateTag(`lab-admin-stats-${nextAdminId}`, "max");
   }
   revalidateTag("labs", "max");
+  revalidateTag("audit-logs", "max");
 
   return { success: true, data: updated };
 }
@@ -137,7 +172,7 @@ export async function deleteLaboratoryAction(labId: string) {
     throw new Error("Hanya System Admin yang dapat menghapus laboratorium.");
   }
 
-  await prisma.laboratory.delete({
+  const deleted = await prisma.laboratory.delete({
     where: { id: labId },
   });
 
@@ -147,11 +182,18 @@ export async function deleteLaboratoryAction(labId: string) {
       action: "DELETE_LABORATORY",
       entityType: "Laboratory",
       entityId: labId,
+      oldValues: { code: deleted.code, name: deleted.name },
     },
   });
 
   updateTag("labs");
+  updateTag("system-stats");
+  updateTag("audit-logs");
+  if (deleted.adminId) {
+    revalidateTag(`lab-admin-stats-${deleted.adminId}`, "max");
+  }
   revalidateTag("labs", "max");
+  revalidateTag("audit-logs", "max");
 
   return { success: true };
 }

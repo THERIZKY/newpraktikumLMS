@@ -12,7 +12,6 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { updateLaboratoryAction } from "@/server/actions/laboratory.actions";
@@ -37,12 +36,13 @@ export function AssignLabAdminDialog({
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [selectedAdminId, setSelectedAdminId] = React.useState(currentAdminId || "");
+  const [prevAdminId, setPrevAdminId] = React.useState(currentAdminId || "");
   const [isLoading, setIsLoading] = React.useState(false);
 
-  // Sync state if prop changes
-  React.useEffect(() => {
+  if ((currentAdminId || "") !== prevAdminId) {
+    setPrevAdminId(currentAdminId || "");
     setSelectedAdminId(currentAdminId || "");
-  }, [currentAdminId]);
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

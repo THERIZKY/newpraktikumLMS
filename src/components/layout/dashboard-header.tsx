@@ -40,14 +40,33 @@ import {
   Moon,
 } from "lucide-react";
 
+import { formatDateTime } from "@/lib/utils";
+
+export interface HeaderNotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  type: string;
+  isRead: boolean;
+  createdAt: Date | string;
+}
+
 interface DashboardHeaderProps {
   user: {
     fullName: string;
     role: string;
   };
+  notifications?: HeaderNotificationItem[];
+  unreadCount?: number;
 }
 
-export function DashboardHeader({ user }: DashboardHeaderProps) {
+const NON_ROUTABLE_SEGMENTS = new Set(["classes", "sessions"]);
+
+export function DashboardHeader({
+  user,
+  notifications = [],
+  unreadCount = 0,
+}: DashboardHeaderProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [openCommand, setOpenCommand] = React.useState(false);
@@ -133,6 +152,7 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
               {pathSegments.map((segment, idx) => {
                 const href = `/${pathSegments.slice(0, idx + 1).join("/")}`;
                 const isLast = idx === pathSegments.length - 1;
+                const isNonRoutable = NON_ROUTABLE_SEGMENTS.has(segment);
                 return (
                   <React.Fragment key={href}>
                     <BreadcrumbSeparator />
@@ -141,6 +161,10 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
                         <BreadcrumbPage className="text-xs font-semibold text-primary">
                           {getBreadcrumbTitle(segment)}
                         </BreadcrumbPage>
+                      ) : isNonRoutable ? (
+                        <span className="text-xs text-muted-foreground">
+                          {getBreadcrumbTitle(segment)}
+                        </span>
                       ) : (
                         <BreadcrumbLink asChild className="text-xs">
                           <Link href={href}>{getBreadcrumbTitle(segment)}</Link>
@@ -196,9 +220,11 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
                 title="Notifikasi"
               >
                 <Bell className="h-4 w-4 text-foreground" />
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[9px] font-mono font-bold text-white shadow-[0_0_6px_#ff2d78]">
-                  3
-                </span>
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 px-0.5 items-center justify-center rounded-full bg-primary text-[9px] font-mono font-bold text-white shadow-[0_0_6px_#ff2d78]">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80 p-0 border border-border shadow-xl">
@@ -208,43 +234,41 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
                   <span className="text-xs font-semibold">Notifikasi Terbaru</span>
                 </div>
                 <Badge variant="outline" className="text-[10px] font-mono">
-                  3 Baru
+                  {unreadCount} Baru
                 </Badge>
               </div>
 
               <div className="max-h-72 overflow-y-auto divide-y divide-border/40 text-xs">
-                <div className="p-3 hover:bg-muted/40 transition-colors cursor-pointer">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                    <span className="font-semibold text-primary">Tugas Baru</span>
-                    <span>10m lalu</span>
+                {notifications.length === 0 ? (
+                  <div className="p-6 text-center text-muted-foreground">
+                    Belum ada notifikasi baru.
                   </div>
-                  <p className="font-medium text-foreground">
-                    Modul 04: REST API Backend telah dibuka
-                  </p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Praktikum Rekayasa Perangkat Lunak
-                  </p>
-                </div>
-
-                <div className="p-3 hover:bg-muted/40 transition-colors cursor-pointer">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                    <span className="font-semibold text-secondary">Nilai Publikasi</span>
-                    <span>2j lalu</span>
-                  </div>
-                  <p className="font-medium text-foreground">
-                    Nilai Sesi 03 telah diverifikasi oleh Asisten
-                  </p>
-                </div>
-
-                <div className="p-3 hover:bg-muted/40 transition-colors cursor-pointer">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                    <span className="font-semibold text-neon-yellow">Pengumuman Lab</span>
-                    <span>1h lalu</span>
-                  </div>
-                  <p className="font-medium text-foreground">
-                    Jadwal Responsi Akhir Semester Genap 2026
-                  </p>
-                </div>
+                ) : (
+                  notifications.map((notif) => (
+                    <Link
+                      key={notif.id}
+                      href="/notifications"
+                      className={`block p-3 hover:bg-muted/40 transition-colors ${
+                        !notif.isRead ? "bg-primary/5" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1 gap-2">
+                        <span className="font-semibold text-primary font-mono text-[10px]">
+                          {notif.type}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px]">
+                          {formatDateTime(notif.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-medium text-foreground line-clamp-1">
+                        {notif.title}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
+                        {notif.message}
+                      </p>
+                    </Link>
+                  ))
+                )}
               </div>
 
               <div className="p-2 border-t border-border/50 bg-muted/10 text-center">
@@ -275,10 +299,12 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
               <BookOpen className="mr-2 h-4 w-4 text-primary" />
               <span>Katalog Praktikum</span>
             </CommandItem>
-            <CommandItem onSelect={() => handleNavigate("/laboratories")}>
-              <Building2 className="mr-2 h-4 w-4 text-emerald-400" />
-              <span>Laboratorium</span>
-            </CommandItem>
+            {(user.role === "SYSTEM_ADMIN" || user.role === "LAB_ADMIN") && (
+              <CommandItem onSelect={() => handleNavigate("/laboratories")}>
+                <Building2 className="mr-2 h-4 w-4 text-emerald-400" />
+                <span>Laboratorium</span>
+              </CommandItem>
+            )}
             <CommandItem onSelect={() => handleNavigate("/submissions")}>
               <FileCheck2 className="mr-2 h-4 w-4 text-neon-cyan" />
               <span>Tugas & Pengumpulan Versi</span>

@@ -104,6 +104,8 @@ model User {
     accounts               Account[]
     refreshTokens          RefreshToken[]
     adminOfLaboratories    Laboratory[]          @relation("LabAdmin")
+    practicumParticipants  PracticumParticipant[] @relation("PracticumStudent")
+    addedParticipants      PracticumParticipant[] @relation("ParticipantAdder")
     studentEnrollments     StudentEnrollment[]   @relation("StudentUser")
     assistantAssignments   AssistantAssignment[] @relation("AssistantUser")
     uploadedMaterials      SessionMaterial[]     @relation("MaterialUploader")
@@ -183,7 +185,8 @@ model Practicum {
     createdAt     DateTime @default(now()) @map("created_at")
     updatedAt     DateTime @updatedAt @map("updated_at")
 
-    laboratory        Laboratory           @relation(fields: [laboratoryId], references: [id], onDelete: Cascade)
+    laboratory        Laboratory             @relation(fields: [laboratoryId], references: [id], onDelete: Cascade)
+    participants      PracticumParticipant[]
     classes           PracticumClass[]
     gradingComponents GradingComponent[]
     gradeLetters      GradeLetterMapping[]
@@ -307,6 +310,21 @@ model StudentEnrollment {
 
     @@unique([studentId, practicumClassId])
     @@map("student_enrollments")
+}
+
+model PracticumParticipant {
+    id          String   @id @default(uuid()) @db.Uuid
+    practicumId String   @map("practicum_id") @db.Uuid
+    studentId   String   @map("student_id") @db.Uuid
+    addedById   String?  @map("added_by_id") @db.Uuid
+    addedAt     DateTime @default(now()) @map("added_at")
+
+    practicum Practicum @relation(fields: [practicumId], references: [id], onDelete: Cascade)
+    student   User      @relation("PracticumStudent", fields: [studentId], references: [id], onDelete: Cascade)
+    addedBy   User?     @relation("ParticipantAdder", fields: [addedById], references: [id], onDelete: SetNull)
+
+    @@unique([practicumId, studentId])
+    @@map("practicum_participants")
 }
 
 model AssistantAssignment {

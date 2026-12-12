@@ -1,8 +1,12 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { UserRole } from "@prisma/client";
+
+class InactiveAccountError extends CredentialsSignin {
+  code = "account_inactive";
+}
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   session: {
@@ -43,7 +47,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
 
         if (!user.isActive) {
-          throw new Error("Akun Anda dinonaktifkan. Silakan hubungi Administrator.");
+          throw new InactiveAccountError();
         }
 
         const isValid = await bcrypt.compare(password, user.passwordHash);

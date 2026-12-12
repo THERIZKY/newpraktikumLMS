@@ -69,23 +69,29 @@ export function AssignAssistantDialog({
           </DialogHeader>
 
           <div className="space-y-4 py-4 text-xs">
-            <div className="space-y-1.5">
-              <Label htmlFor="assistant-select">Pilih Asisten</Label>
-              <select
-                id="assistant-select"
-                value={assistantId}
-                onChange={(e) => setAssistantId(e.target.value)}
-                className="w-full rounded border border-border bg-background px-3 py-2 text-xs"
-                required
-              >
-                <option value="">Pilih Asisten...</option>
-                {assistants.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.fullName} {a.nim ? `(${a.nim})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {assistants.length === 0 ? (
+              <p className="rounded border border-dashed border-border p-3 text-muted-foreground">
+                Semua asisten aktif sudah ditugaskan di kelas ini.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="assistant-select">Pilih Asisten</Label>
+                <select
+                  id="assistant-select"
+                  value={assistantId}
+                  onChange={(e) => setAssistantId(e.target.value)}
+                  className="w-full rounded border border-border bg-background px-3 py-2 text-xs"
+                  required
+                >
+                  <option value="">Pilih Asisten...</option>
+                  {assistants.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.fullName} {a.nim ? `(${a.nim})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <DialogFooter>
@@ -98,7 +104,7 @@ export function AssignAssistantDialog({
             >
               Batal
             </Button>
-            <Button type="submit" size="sm" disabled={isLoading}>
+            <Button type="submit" size="sm" disabled={isLoading || assistants.length === 0}>
               {isLoading ? (
                 <>
                   <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />

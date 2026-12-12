@@ -4,7 +4,10 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPracticumById } from "@/server/queries/practicum.queries";
-import { getSubmissionsList } from "@/server/queries/submission.queries";
+import {
+  getSubmissionsList,
+  getStudentActiveAssignments,
+} from "@/server/queries/submission.queries";
 import { SubmissionsClient } from "@/components/submissions/submissions-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,12 +67,17 @@ async function PracticumSubmissionsContent({
     userRole || ""
   );
 
-  const formattedSubmissions = await getSubmissionsList({
-    practicumId,
-    studentId: isStudent ? userId : undefined,
-    assistantId: isAssistant ? userId : undefined,
-    labAdminId: isLabAdmin ? userId : undefined,
-  });
+  const [formattedSubmissions, studentAssignments] = await Promise.all([
+    getSubmissionsList({
+      practicumId,
+      studentId: isStudent ? userId : undefined,
+      assistantId: isAssistant ? userId : undefined,
+      labAdminId: isLabAdmin ? userId : undefined,
+    }),
+    isStudent && userId
+      ? getStudentActiveAssignments(userId, practicumId)
+      : Promise.resolve(undefined),
+  ]);
 
   return (
     <div className="space-y-6">
@@ -104,6 +112,7 @@ async function PracticumSubmissionsContent({
       <SubmissionsClient
         submissions={formattedSubmissions}
         canReview={canReview}
+        studentAssignments={studentAssignments}
       />
     </div>
   );

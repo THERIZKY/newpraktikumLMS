@@ -80,8 +80,18 @@ export function DialogContent({
 }: React.HTMLAttributes<HTMLDivElement>) {
   const ctx = React.useContext(DialogContext);
   if (!ctx) throw new Error("DialogContent must be used within Dialog");
+  const { open, onOpenChange } = ctx;
 
-  if (!ctx.open) return null;
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onOpenChange(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onOpenChange]);
+
+  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -93,6 +103,8 @@ export function DialogContent({
 
       {/* Dialog box */}
       <div
+        role="dialog"
+        aria-modal="true"
         className={cn(
           "relative z-50 w-full max-w-lg rounded-lg border border-border bg-card p-6 shadow-2xl animate-in zoom-in-95 duration-150",
           className

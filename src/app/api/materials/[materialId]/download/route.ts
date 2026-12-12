@@ -19,7 +19,16 @@ export async function GET(
       session: {
         include: {
           practicumClass: {
-            include: { practicum: true },
+            include: {
+              practicum: {
+                include: { laboratory: { select: { adminId: true } } },
+              },
+              assistantAssignments: { select: { assistantId: true } },
+              studentEnrollments: {
+                where: { status: "ACTIVE" },
+                select: { studentId: true },
+              },
+            },
           },
         },
       },
@@ -31,9 +40,23 @@ export async function GET(
     return NextResponse.json({ error: "Materi tidak ditemukan." }, { status: 404 });
   }
 
+  const { role, id: userId } = session.user;
+  const pClass = material.session.practicumClass;
+  const hasAccess =
+    role === "SYSTEM_ADMIN" ||
+    (role === "LAB_ADMIN" && pClass.practicum.laboratory.adminId === userId) ||
+    (role === "ASSISTANT" && pClass.assistantAssignments.some((a) => a.assistantId === userId)) ||
+    (role === "STUDENT" && pClass.studentEnrollments.some((e) => e.studentId === userId));
+
+  if (!hasAccess) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   if (material.filePath.startsWith("http://") || material.filePath.startsWith("https://")) {
     return NextResponse.redirect(material.filePath);
   }
+
+  const safeFileName = material.fileName.replace(/[\r\n"]/g, "");
 
   const content = [
     `=============================================================`,
@@ -53,7 +76,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": material.mimeType || "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${material.fileName.replace(/"/g, "")}"`,
+      "Content-Disposition": `attachment; filename="${safeFileName}"`,
     },
   });
 }

@@ -7,7 +7,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { saveGradeScoreAction, publishFinalGradesAction } from "@/server/actions/grading.actions";
-import { StudentGradeResult } from "@/server/services/grading.service";
+import {
+  resolveGradeLetter,
+  type GradeLetterRule,
+  type StudentGradeResult,
+} from "@/lib/grading";
+import { formatWeightPercent } from "@/lib/utils";
 import { toast } from "sonner";
 import { Send, Search, Loader2, FileSpreadsheet } from "lucide-react";
 
@@ -15,18 +20,21 @@ interface ComponentInfo {
   id: string;
   name: string;
   weight: number | string | { toString(): string };
+  maxScore?: number;
   isPerSession: boolean;
 }
 
 export function InteractiveMatrix({
   practicumId,
   components,
+  gradeLetters = [],
   initialStudents,
   canPublish,
   canEditScores,
 }: {
   practicumId: string;
   components: ComponentInfo[];
+  gradeLetters?: GradeLetterRule[];
   initialStudents: StudentGradeResult[];
   canPublish: boolean;
   canEditScores: boolean;
@@ -35,12 +43,14 @@ export function InteractiveMatrix({
   const [search, setSearch] = React.useState("");
   const [students, setStudents] = React.useState(initialStudents);
   const [prevInitialStudents, setPrevInitialStudents] = React.useState(initialStudents);
+  const [dirtyKeys, setDirtyKeys] = React.useState<Record<string, boolean>>({});
   const [savingKey, setSavingKey] = React.useState<string | null>(null);
   const [isPublishing, setIsPublishing] = React.useState(false);
 
   if (initialStudents !== prevInitialStudents) {
     setPrevInitialStudents(initialStudents);
     setStudents(initialStudents);
+    setDirtyKeys({});
   }
 
   const filtered = students.filter((s) => {
@@ -55,27 +65,45 @@ export function InteractiveMatrix({
   const handleScoreChange = (
     enrollmentId: string,
     componentId: string,
-    newScore: number
+    rawValue: number
   ) => {
+    const compInfo = components.find((c) => c.id === componentId);
+    const maxScore = compInfo?.maxScore || 100;
+    const clampedScore = Number.isFinite(rawValue)
+      ? Math.max(0, Math.min(maxScore, rawValue))
+      : 0;
+    const key = `${enrollmentId}_${componentId}`;
+    setDirtyKeys((prev) => ({ ...prev, [key]: true }));
+
     setStudents((prev) =>
       prev.map((s) => {
         if (s.studentEnrollmentId !== enrollmentId) return s;
 
         const updatedComps = s.components.map((c) => {
           if (c.componentId !== componentId) return c;
-          const weighted = (newScore / c.maxScore) * c.weight * 100;
+          const weighted = (clampedScore / c.maxScore) * c.weight * 100;
           return {
             ...c,
-            rawScore: newScore,
+            rawScore: clampedScore,
             weightedScore: Math.round(weighted * 100) / 100,
           };
         });
 
-        const newFinal = updatedComps.reduce((acc, c) => acc + c.weightedScore, 0);
+        const finalScore =
+          Math.round(
+            updatedComps.reduce((acc, c) => acc + c.weightedScore, 0) * 100
+          ) / 100;
+        const letterInfo =
+          gradeLetters.length > 0
+            ? resolveGradeLetter(finalScore, gradeLetters)
+            : { letterGrade: s.letterGrade, gradePoint: s.gradePoint };
+
         return {
           ...s,
           components: updatedComps,
-          finalScore: Math.round(newFinal * 100) / 100,
+          finalScore,
+          letterGrade: letterInfo.letterGrade,
+          gradePoint: letterInfo.gradePoint,
         };
       })
     );
@@ -87,6 +115,8 @@ export function InteractiveMatrix({
     score: number
   ) => {
     const key = `${enrollmentId}_${componentId}`;
+    if (!dirtyKeys[key]) return;
+
     setSavingKey(key);
     try {
       await saveGradeScoreAction({
@@ -95,7 +125,13 @@ export function InteractiveMatrix({
         score,
         practicumId,
       });
+      setDirtyKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       toast.success("Skor Disimpan", { description: "Nilai komponen terupdate." });
+      router.refresh();
     } catch (err: unknown) {
       toast.error((err as Error).message || "Gagal menyimpan skor");
     } finally {
@@ -216,7 +252,7 @@ export function InteractiveMatrix({
                 <TableHead key={c.id} className="text-center font-mono text-[11px] min-w-[120px]">
                   <div>{c.name}</div>
                   <div className="text-[10px] text-primary font-normal">
-                    {Number(c.weight) * 100}%
+                    {formatWeightPercent(c.weight)}%
                   </div>
                 </TableHead>
               ))}
@@ -270,23 +306,28 @@ export function InteractiveMatrix({
                             <input
                               type="number"
                               min="0"
-                              max="100"
+                              max={c.maxScore || 100}
                               step="0.5"
                               value={currentScore}
                               onChange={(e) =>
                                 handleScoreChange(
                                   student.studentEnrollmentId,
                                   c.id,
-                                  Number(e.target.value) || 0
+                                  Number(e.target.value)
                                 )
                               }
-                              onBlur={(e) =>
+                              onBlur={() =>
                                 handleScoreBlur(
                                   student.studentEnrollmentId,
                                   c.id,
-                                  Number(e.target.value) || 0
+                                  currentScore
                                 )
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  (e.currentTarget as HTMLInputElement).blur();
+                                }
+                              }}
                               className="h-8 w-full rounded border border-border/80 bg-background px-2 text-center font-mono text-xs font-semibold focus:border-primary focus:outline-none"
                             />
                             {isSaving && (

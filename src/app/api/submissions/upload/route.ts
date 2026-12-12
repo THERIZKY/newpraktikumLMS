@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { supabaseAdmin, SUBMISSION_BUCKET } from "@/lib/supabase";
+import { getSupabaseAdmin, SUBMISSION_BUCKET } from "@/lib/supabase";
 
 export const maxDuration = 60;
+
+function isAllowedFileType(fileName: string, allowedTypes: string[]): boolean {
+  if (allowedTypes.length === 0) return true;
+  const lower = fileName.toLowerCase();
+  return allowedTypes.some((ext) => {
+    const cleanExt = ext.toLowerCase().replace(/^\./, "");
+    return cleanExt.length > 0 && lower.endsWith(`.${cleanExt}`);
+  });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -18,8 +28,8 @@ export async function POST(request: NextRequest) {
     const revisionNotes = (formData.get("revisionNotes") as string) || undefined;
     const customEnrollmentId = (formData.get("studentEnrollmentId") as string) || undefined;
 
-    if (!file) {
-      return NextResponse.json({ error: "Berkas tidak ditemukan." }, { status: 400 });
+    if (!file || file.size === 0) {
+      return NextResponse.json({ error: "Berkas kosong atau tidak ditemukan." }, { status: 400 });
     }
 
     if (!assignmentId) {
@@ -45,30 +55,40 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Tugas tidak ditemukan." }, { status: 404 });
     }
 
-    // Validate enrollment
-    let enrollmentId = customEnrollmentId;
-    if (!enrollmentId) {
-      const enrollment = await prisma.studentEnrollment.findFirst({
-        where: {
-          studentId: session.user.id,
-          practicumClass: { practicumId: assignment.practicumId },
-          status: "ACTIVE",
+    if (!isAllowedFileType(file.name, assignment.allowedFileTypes)) {
+      return NextResponse.json(
+        {
+          error: `Format berkas tidak diizinkan. Format yang diterima: ${assignment.allowedFileTypes
+            .map((t) => `.${t.replace(/^\./, "")}`)
+            .join(", ")}.`,
         },
-      });
-      if (!enrollment) {
-        return NextResponse.json(
-          { error: "Anda tidak terdaftar aktif di kelas praktikum ini." },
-          { status: 403 }
-        );
-      }
-      enrollmentId = enrollment.id;
+        { status: 400 }
+      );
     }
 
+    // Always verify enrollment ownership & practicum match
+    const enrollment = await prisma.studentEnrollment.findFirst({
+      where: {
+        ...(customEnrollmentId ? { id: customEnrollmentId } : {}),
+        studentId: session.user.id,
+        practicumClass: { practicumId: assignment.practicumId },
+        status: "ACTIVE",
+      },
+    });
+
+    if (!enrollment) {
+      return NextResponse.json(
+        { error: "Anda tidak terdaftar aktif di kelas praktikum ini." },
+        { status: 403 }
+      );
+    }
+
+    const enrollmentId = enrollment.id;
     const now = new Date();
     const isLate = now > assignment.deadline;
     const initialStatus = isLate ? "LATE" : "SUBMITTED";
 
-    // Check existing submission and versions
+    // Determine next version before uploading so storage failure leaves DB clean
     const existingSubmission = await prisma.submission.findUnique({
       where: {
         assignmentId_studentEnrollmentId: {
@@ -81,39 +101,20 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    let submissionId = existingSubmission?.id;
-    let nextVersionNumber = 1;
-
-    if (existingSubmission) {
-      nextVersionNumber = (existingSubmission.versions[0]?.versionNumber || 1) + 1;
-      await prisma.submission.update({
-        where: { id: existingSubmission.id },
-        data: {
-          status: initialStatus,
-          submittedAt: now,
-        },
-      });
-    } else {
-      const newSub = await prisma.submission.create({
-        data: {
-          assignmentId,
-          studentEnrollmentId: enrollmentId,
-          status: initialStatus,
-          submittedAt: now,
-        },
-      });
-      submissionId = newSub.id;
-    }
+    const nextVersionNumber = existingSubmission
+      ? (existingSubmission.versions[0]?.versionNumber || 0) + 1
+      : 1;
 
     // Sanitized file name & format rule from GEMINI.md:
     // submissions/${practicumId}/${assignmentId}/${studentId}/v${versionNumber}_${fileName}
     const cleanFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
     const storagePath = `submissions/${assignment.practicumId}/${assignment.id}/${session.user.id}/v${nextVersionNumber}_${cleanFileName}`;
 
-    // Upload to Supabase Storage
+    // Upload to Supabase Storage first
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    const supabaseAdmin = getSupabaseAdmin();
     const { error: uploadError } = await supabaseAdmin.storage
       .from(SUBMISSION_BUCKET)
       .upload(storagePath, buffer, {
@@ -131,20 +132,46 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Save SubmissionVersion record
-    const version = await prisma.submissionVersion.create({
-      data: {
-        submissionId: submissionId!,
-        versionNumber: nextVersionNumber,
-        fileName: cleanFileName,
-        filePath: storagePath,
-        fileSize: file.size,
-        fileType: file.type || "application/octet-stream",
-        revisionNotes: revisionNotes || null,
-        uploadedBy: session.user.id,
-        uploadedAt: now,
-      },
+    // Atomically persist Submission & SubmissionVersion
+    const { submissionId, version } = await prisma.$transaction(async (tx) => {
+      const sub = existingSubmission
+        ? await tx.submission.update({
+            where: { id: existingSubmission.id },
+            data: { status: initialStatus, submittedAt: now },
+          })
+        : await tx.submission.create({
+            data: {
+              assignmentId,
+              studentEnrollmentId: enrollmentId,
+              status: initialStatus,
+              submittedAt: now,
+            },
+          });
+
+      const ver = await tx.submissionVersion.create({
+        data: {
+          submissionId: sub.id,
+          versionNumber: nextVersionNumber,
+          fileName: cleanFileName,
+          filePath: storagePath,
+          fileSize: file.size,
+          fileType: file.type || "application/octet-stream",
+          revisionNotes: revisionNotes || null,
+          uploadedBy: session.user.id,
+          uploadedAt: now,
+        },
+      });
+
+      return { submissionId: sub.id, version: ver };
     });
+
+    revalidateTag("submissions", "max");
+    revalidateTag(`submissions-student-${session.user.id}`, "max");
+    revalidateTag(`submissions-practicum-${assignment.practicumId}`, "max");
+    revalidateTag(`submission-${submissionId}`, "max");
+    revalidateTag(`submissions-assignment-${assignmentId}`, "max");
+    revalidateTag(`student-dashboard-${session.user.id}`, "max");
+    revalidateTag(`practicum-${assignment.practicumId}`, "max");
 
     return NextResponse.json({
       success: true,

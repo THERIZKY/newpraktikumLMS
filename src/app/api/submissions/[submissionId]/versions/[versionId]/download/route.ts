@@ -22,9 +22,22 @@ export async function GET(
     include: {
       submission: {
         include: {
-          assignment: { include: { practicum: true } },
+          assignment: {
+            include: {
+              practicum: {
+                include: { laboratory: { select: { adminId: true } } },
+              },
+            },
+          },
           studentEnrollment: {
-            include: { student: { select: { fullName: true, nim: true } } },
+            include: {
+              student: { select: { id: true, fullName: true, nim: true } },
+              practicumClass: {
+                include: {
+                  assistantAssignments: { select: { assistantId: true } },
+                },
+              },
+            },
           },
         },
       },
@@ -38,22 +51,44 @@ export async function GET(
     );
   }
 
+  const { role, id: userId } = session.user;
+  const isOwner = version.submission.studentEnrollment.studentId === userId;
+  const isLabAdmin =
+    role === "LAB_ADMIN" &&
+    version.submission.assignment.practicum.laboratory.adminId === userId;
+  const isClassAssistant =
+    role === "ASSISTANT" &&
+    version.submission.studentEnrollment.practicumClass.assistantAssignments.some(
+      (a) => a.assistantId === userId
+    );
+
+  if (role !== "SYSTEM_ADMIN" && !isOwner && !isLabAdmin && !isClassAssistant) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   if (version.filePath.startsWith("http://") || version.filePath.startsWith("https://")) {
     return NextResponse.redirect(version.filePath);
   }
 
+  const safeFileName = version.fileName.replace(/[\r\n"]/g, "");
+
   // If path starts with submissions/ (Supabase Storage path rule)
   if (version.filePath.startsWith("submissions/")) {
-    const { supabaseAdmin, SUBMISSION_BUCKET } = await import("@/lib/supabase");
-    // Generate signed download URL (valid for 60 seconds)
-    const { data: signedData, error: signError } = await supabaseAdmin.storage
-      .from(SUBMISSION_BUCKET)
-      .createSignedUrl(version.filePath, 60, {
-        download: `v${version.versionNumber}_${version.fileName}`,
-      });
+    const { getSupabaseAdmin, isSupabaseConfigured, SUBMISSION_BUCKET } = await import(
+      "@/lib/supabase"
+    );
+    if (isSupabaseConfigured()) {
+      const { data: signedData, error: signError } = await getSupabaseAdmin().storage
+        .from(SUBMISSION_BUCKET)
+        .createSignedUrl(version.filePath, 60, {
+          download: `v${version.versionNumber}_${safeFileName}`,
+        });
 
-    if (signedData?.signedUrl) {
-      return NextResponse.redirect(signedData.signedUrl);
+      if (signError) {
+        console.error("Supabase signed URL error:", signError.message);
+      } else if (signedData?.signedUrl) {
+        return NextResponse.redirect(signedData.signedUrl);
+      }
     }
   }
 
@@ -76,7 +111,7 @@ export async function GET(
     status: 200,
     headers: {
       "Content-Type": version.fileType || "application/octet-stream",
-      "Content-Disposition": `attachment; filename="v${version.versionNumber}_${version.fileName.replace(/"/g, "")}"`,
+      "Content-Disposition": `attachment; filename="v${version.versionNumber}_${safeFileName}"`,
     },
   });
 }

@@ -16,12 +16,15 @@ export async function getStudentEnrollmentGrades(studentId: string) {
             include: {
               laboratory: true,
               gradingComponents: { orderBy: { order: "asc" } },
+              gradeLetters: { orderBy: { order: "asc" } },
             },
           },
         },
       },
       publishedGrade: true,
-      grades: true,
+      grades: {
+        include: { session: { select: { sessionNumber: true } } },
+      },
       attendances: true,
     },
     orderBy: { createdAt: "desc" },

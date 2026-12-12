@@ -1,14 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SubmissionDrawer, SubmissionDetails } from "@/components/submissions/submission-drawer";
 import { StudentUploadDialog } from "@/components/submissions/student-upload-dialog";
-import { toast } from "sonner";
 import {
   FileCheck2,
   Search,
@@ -17,7 +15,6 @@ import {
   AlertTriangle,
   Clock,
   CheckCircle2,
-  Loader2,
 } from "lucide-react";
 import { formatDateTime } from "@/lib/utils";
 
@@ -50,11 +47,13 @@ export function SubmissionsClient({
   canReview: boolean;
   studentAssignments?: StudentActiveAssignment[];
 }) {
-  const router = useRouter();
-  const [selectedSub, setSelectedSub] = React.useState<SubmissionDetails | null>(null);
+  const [selectedSubId, setSelectedSubId] = React.useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<string>("ALL");
+
+  const selectedSub =
+    submissions.find((s) => s.id === selectedSubId) ?? null;
 
   const filtered = submissions.filter((s) => {
     const q = search.toLowerCase();
@@ -69,7 +68,7 @@ export function SubmissionsClient({
   });
 
   const handleOpenReview = (sub: SubmissionDetails) => {
-    setSelectedSub(sub);
+    setSelectedSubId(sub.id);
     setDrawerOpen(true);
   };
 

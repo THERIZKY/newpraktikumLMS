@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPracticumGradingMatrix } from "@/server/services/grading.service";
+import { formatWeightPercent } from "@/lib/utils";
 import ExcelJS from "exceljs";
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params; // Next.js 16 mandatory await
@@ -18,7 +19,33 @@ export async function GET(
   }
 
   const matrix = await getPracticumGradingMatrix(id);
-  const { practicum, components, students } = matrix;
+  if (!matrix) {
+    return NextResponse.json({ error: "Praktikum tidak ditemukan." }, { status: 404 });
+  }
+
+  const { practicum, components } = matrix;
+  let { students } = matrix;
+
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    practicum.laboratory.adminId !== session.user.id
+  ) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  if (session.user.role === "ASSISTANT") {
+    const assistantClassNames = new Set(
+      practicum.classes
+        .filter((c) =>
+          c.assistantAssignments.some((a) => a.assistantId === session.user.id)
+        )
+        .map((c) => c.name)
+    );
+    if (assistantClassNames.size === 0) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    students = students.filter((s) => assistantClassNames.has(s.className));
+  }
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "LMS Praktikum Next.js 16 Edition";
@@ -42,7 +69,7 @@ export async function GET(
   // Table Headers
   const headerRowValues = ["No", "NIM", "Nama Lengkap", "Kelas / Shift"];
   components.forEach((c) => {
-    headerRowValues.push(`${c.name} (${Number(c.weight) * 100}%)`);
+    headerRowValues.push(`${c.name} (${formatWeightPercent(c.weight)}%)`);
   });
   headerRowValues.push("Nilai Akhir", "Huruf Mutu", "Bobot Angka", "Status Publikasi");
 

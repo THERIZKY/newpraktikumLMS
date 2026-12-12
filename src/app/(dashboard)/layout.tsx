@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
+import { getUserNotifications } from "@/server/queries/notification.queries";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { DashboardHeader } from "@/components/layout/dashboard-header";
@@ -43,10 +44,33 @@ async function AsyncHeader() {
   if (!session?.user) {
     redirect("/login");
   }
+  const allNotifications = await getUserNotifications(session.user.id);
+  const unreadCount = allNotifications.filter((n) => !n.isRead).length;
+  const recentNotifications = allNotifications.slice(0, 5).map((n) => ({
+    id: n.id,
+    title: n.title,
+    message: n.message,
+    type: n.type,
+    isRead: n.isRead,
+    createdAt: n.createdAt,
+  }));
+
   if (session.user.role === "STUDENT") {
-    return <StudentNavbar user={session.user} />;
+    return (
+      <StudentNavbar
+        user={session.user}
+        notifications={recentNotifications}
+        unreadCount={unreadCount}
+      />
+    );
   }
-  return <DashboardHeader user={session.user} />;
+  return (
+    <DashboardHeader
+      user={session.user}
+      notifications={recentNotifications}
+      unreadCount={unreadCount}
+    />
+  );
 }
 
 export default function DashboardLayout({

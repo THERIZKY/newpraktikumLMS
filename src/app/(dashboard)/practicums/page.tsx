@@ -21,7 +21,7 @@ import {
   MapPin,
 } from "lucide-react";
 import { Semester } from "@prisma/client";
-import { formatDate } from "@/lib/utils";
+import { formatDate, formatWeightPercent } from "@/lib/utils";
 
 function PracticumsSkeleton() {
   return (
@@ -128,7 +128,7 @@ async function PracticumsContent({
 
               <div>
                 <span className="font-mono text-xs font-semibold text-secondary uppercase tracking-widest">
-                  PERTEMUAN 0{nextHeroSession.sessionNumber}
+                  PERTEMUAN {String(nextHeroSession.sessionNumber).padStart(2, "0")}
                 </span>
                 <h2 className="font-headline font-bold text-2xl sm:text-3xl text-foreground tracking-tight mt-1">
                   {nextHeroSession.title}
@@ -238,7 +238,7 @@ async function PracticumsContent({
                   <div>
                     <div className="flex items-center justify-between text-xs font-mono mb-2">
                       <span className={idx === 0 ? "text-primary font-bold" : "text-secondary font-bold"}>
-                        {sess.scheduleDay.toUpperCase()} • SESI 0{sess.sessionNumber}
+                        {sess.scheduleDay.toUpperCase()} • SESI {String(sess.sessionNumber).padStart(2, "0")}
                       </span>
                       <Badge
                         variant={sess.status === "IN_PROGRESS" ? "neonCyan" : "outline"}
@@ -392,7 +392,7 @@ async function PracticumsContent({
                             variant="outline"
                             className="text-[10px] font-mono px-1.5 py-0"
                           >
-                            {gc.name} ({Number(gc.weight) * 100}%)
+                            {gc.name} ({formatWeightPercent(gc.weight)}%)
                           </Badge>
                         ))}
                       </div>

@@ -3,48 +3,57 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
-import { getPracticumById } from "@/server/queries/practicum.queries";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  getPracticumById,
+  getSystemStudentsAvailableForPracticum,
+} from "@/server/queries/practicum.queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CreateClassDialog } from "@/components/practicums/create-class-dialog";
-import { GradingComponentDialog } from "@/components/practicums/grading-component-dialog";
+import {
+  PracticumWorkspaceClient,
+  type PracticumSectionKey,
+} from "@/components/practicums/practicum-workspace-client";
 import {
   Building2,
-  Users,
-  Award,
   FileCheck2,
   GraduationCap,
   ArrowLeft,
-  ArrowRight,
-  Sparkles,
 } from "lucide-react";
-import { formatDateTime } from "@/lib/utils";
+
+const VALID_TABS = new Set<PracticumSectionKey>([
+  "participants",
+  "classes",
+  "assignments",
+  "rubric",
+  "letters",
+]);
 
 function PracticumDetailSkeleton() {
   return (
     <div className="space-y-6">
-      <Skeleton className="h-36 w-full rounded-lg" />
-      <Skeleton className="h-10 w-96 rounded-md" />
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        <Skeleton className="h-48 rounded-lg" />
-        <Skeleton className="h-48 rounded-lg" />
-        <Skeleton className="h-48 rounded-lg" />
+      <Skeleton className="h-44 w-full rounded-xl" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
+        <Skeleton className="h-24 rounded-xl" />
       </div>
+      <Skeleton className="h-80 w-full rounded-xl" />
     </div>
   );
 }
 
 async function PracticumDetailContent({
   params,
+  searchParams,
 }: {
   params: Promise<{ practicumId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   await connection();
-  const { practicumId } = await params;
+  const [{ practicumId }, { tab }] = await Promise.all([params, searchParams]);
   const practicum = await getPracticumById(practicumId);
 
   if (!practicum) {
@@ -68,12 +77,22 @@ async function PracticumDetailContent({
   }
   if (
     userRole === "STUDENT" &&
+    !practicum.participants.some((p) => p.studentId === userId) &&
     !practicum.classes.some((c) =>
       c.studentEnrollments.some((e) => e.studentId === userId)
     )
   ) {
     redirect("/practicums");
   }
+
+  const canManage = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(userRole || "");
+  const canCreateAssignment = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
+    userRole || ""
+  );
+
+  const availableSystemStudents = canManage
+    ? await getSystemStudentsAvailableForPracticum(practicumId)
+    : [];
 
   const visibleClasses =
     userRole === "ASSISTANT"
@@ -86,336 +105,219 @@ async function PracticumDetailContent({
         )
       : practicum.classes;
 
-  const canManage = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(userRole || "");
+  // Map studentId -> enrolled class shift inside this practicum
+  const studentShiftMap = new Map<string, { id: string; name: string }>();
+  for (const cls of practicum.classes) {
+    for (const enr of cls.studentEnrollments) {
+      studentShiftMap.set(enr.studentId, { id: cls.id, name: cls.name });
+    }
+  }
 
-  const totalWeight = practicum.gradingComponents.reduce(
-    (acc, gc) => acc + Number(gc.weight) * 100,
+  const participantRows = practicum.participants.map((p) => {
+    const shift = studentShiftMap.get(p.studentId);
+    return {
+      studentId: p.student.id,
+      username: p.student.username,
+      fullName: p.student.fullName,
+      nim: p.student.nim,
+      email: p.student.email,
+      phone: p.student.phone,
+      isActive: p.student.isActive,
+      assignedClassId: shift?.id || null,
+      assignedClassName: shift?.name || null,
+    };
+  });
+
+  const totalWeight =
+    Math.round(
+      practicum.gradingComponents.reduce(
+        (acc, gc) => acc + Number(gc.weight) * 10000,
+        0
+      )
+    ) / 100;
+
+  const totalEnrolledSeats = practicum.classes.reduce(
+    (acc, c) => acc + c._count.studentEnrollments,
+    0
+  );
+  const totalMaxSeats = practicum.classes.reduce(
+    (acc, c) => acc + c.maxStudents,
     0
   );
 
+  const defaultSection: PracticumSectionKey =
+    tab && VALID_TABS.has(tab as PracticumSectionKey)
+      ? (tab as PracticumSectionKey)
+      : canManage
+      ? "participants"
+      : "classes";
+
   return (
     <div className="space-y-6">
-      <div className="rounded-lg border border-border bg-card p-6 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <Badge variant="outline" className="font-mono text-xs font-bold text-primary">
+      {/* Top Breadcrumb-style Back Links */}
+      <div className="flex flex-wrap items-center gap-2">
+        {canManage && (
+          <Button asChild variant="ghost" size="sm" className="text-xs">
+            <Link href={`/laboratories/${practicum.laboratoryId}`}>
+              <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+              Lab: {practicum.laboratory.code}
+            </Link>
+          </Button>
+        )}
+        <Button asChild variant="ghost" size="sm" className="text-xs">
+          <Link href="/practicums">
+            {!canManage && <ArrowLeft className="h-3.5 w-3.5 mr-1" />}
+            Katalog Praktikum
+          </Link>
+        </Button>
+      </div>
+
+      {/* Clear Hero Header & Summary Metrics */}
+      <div className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="neonPink" className="font-mono text-xs font-bold">
                 {practicum.code}
               </Badge>
-              <Badge variant="secondary" className="text-[10px] font-mono">
-                {practicum.academicYear} • Semester {practicum.semester}
+              <Badge variant="neonCyan" className="text-[10px] font-mono">
+                TA {practicum.academicYear} • Semester{" "}
+                {practicum.semester === "EVEN" ? "Genap" : "Ganjil"}
               </Badge>
               <span className="text-xs text-muted-foreground font-mono flex items-center gap-1">
-                <Building2 className="h-3.5 w-3.5" />
+                <Building2 className="h-3.5 w-3.5 text-secondary" />
                 {practicum.laboratory.name}
               </span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-foreground font-sans">
               {practicum.name}
             </h1>
-            <p className="text-xs text-muted-foreground mt-1 max-w-2xl">
-              {practicum.description || "Kurikulum terpadu praktikum dengan modul, presensi, penugasan ber-versi, dan evaluasi berbasis rubrik."}
+            <p className="text-xs sm:text-sm text-muted-foreground max-w-3xl leading-relaxed">
+              {practicum.description ||
+                "Pusat pengelolaan peserta praktikum, pembagian kelas shift, jadwal sesi, penugasan laporan, dan evaluasi nilai akhir."}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button asChild size="sm" variant="outline" className="text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Button asChild size="sm" variant="outline" className="text-xs h-9">
               <Link href={`/practicums/${practicum.id}/submissions`}>
-                <FileCheck2 className="h-3.5 w-3.5 mr-1 text-neon-cyan" />
-                Antrean Tugas
+                <FileCheck2 className="h-4 w-4 mr-1.5 text-secondary" />
+                Review Pengumpulan Tugas
               </Link>
             </Button>
-            <Button asChild size="sm" className="text-xs">
+            <Button asChild size="sm" className="text-xs h-9">
               <Link href={`/practicums/${practicum.id}/grades`}>
-                <GraduationCap className="h-3.5 w-3.5 mr-1 text-neon-yellow" />
-                Buku Nilai & Matrix
+                <GraduationCap className="h-4 w-4 mr-1.5" />
+                Spreadsheet Nilai & Publikasi
               </Link>
             </Button>
           </div>
         </div>
+
+        {/* 4 Scannable KPI Pills */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-border/60">
+          <div className="rounded-lg bg-surface-low p-3 border border-border/60">
+            <span className="text-[10px] font-mono uppercase text-muted-foreground block">
+              Total Peserta Praktikum
+            </span>
+            <span className="text-lg font-bold font-mono text-foreground">
+              {participantRows.length}{" "}
+              <span className="text-xs font-normal text-muted-foreground">Mahasiswa</span>
+            </span>
+          </div>
+          <div className="rounded-lg bg-surface-low p-3 border border-border/60">
+            <span className="text-[10px] font-mono uppercase text-muted-foreground block">
+              Keterisian Kelas Shift
+            </span>
+            <span className="text-lg font-bold font-mono text-secondary">
+              {totalEnrolledSeats} / {totalMaxSeats || 0}{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                ({practicum.classes.length} Shift)
+              </span>
+            </span>
+          </div>
+          <div className="rounded-lg bg-surface-low p-3 border border-border/60">
+            <span className="text-[10px] font-mono uppercase text-muted-foreground block">
+              Target Pertemuan
+            </span>
+            <span className="text-lg font-bold font-mono text-foreground">
+              {practicum.totalSessions}{" "}
+              <span className="text-xs font-normal text-muted-foreground">Sesi / Kelas</span>
+            </span>
+          </div>
+          <div className="rounded-lg bg-surface-low p-3 border border-border/60">
+            <span className="text-[10px] font-mono uppercase text-muted-foreground block">
+              Total Bobot Penilaian
+            </span>
+            <span
+              className={`text-lg font-bold font-mono ${
+                Math.round(totalWeight) === 100 ? "text-emerald-400" : "text-amber-400"
+              }`}
+            >
+              {totalWeight}%{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                ({practicum.gradingComponents.length} Komponen)
+              </span>
+            </span>
+          </div>
+        </div>
       </div>
 
-      <Tabs defaultValue="classes" className="w-full">
-        <TabsList className="mb-4">
-          <TabsTrigger value="classes" className="text-xs flex items-center gap-1.5">
-            <Users className="h-3.5 w-3.5" />
-            Kelas & Shift ({visibleClasses.length})
-          </TabsTrigger>
-          <TabsTrigger value="rubric" className="text-xs flex items-center gap-1.5">
-            <Award className="h-3.5 w-3.5" />
-            Skema Penilaian ({practicum.gradingComponents.length})
-          </TabsTrigger>
-          <TabsTrigger value="letters" className="text-xs flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
-            Konversi Nilai Huruf ({practicum.gradeLetters.length})
-          </TabsTrigger>
-          <TabsTrigger value="assignments" className="text-xs flex items-center gap-1.5">
-            <FileCheck2 className="h-3.5 w-3.5" />
-            Daftar Tugas ({practicum.assignments.length})
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="classes" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Daftar Shift Kelas Praktikum</h3>
-              <p className="text-xs text-muted-foreground">Pilih kelas untuk mengelola sesi pertemuan, modul, dan presensi praktikan.</p>
-            </div>
-            {canManage && <CreateClassDialog practicumId={practicum.id} />}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleClasses.length === 0 ? (
-              <div className="col-span-full py-12 text-center text-muted-foreground border border-dashed rounded-lg">
-                <Users className="mx-auto h-7 w-7 mb-2 opacity-40 text-primary" />
-                <p className="text-xs font-medium">Belum ada kelas dibuka untuk praktikum ini.</p>
-              </div>
-            ) : (
-              visibleClasses.map((cls) => (
-                <Card key={cls.id} className="flex flex-col justify-between hover:border-primary/50 transition-colors">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-sm font-bold text-foreground">
-                        {cls.name}
-                      </CardTitle>
-                      <Badge variant="outline" className="font-mono text-[10px]">
-                        {cls._count.studentEnrollments} / {cls.maxStudents} Mhs
-                      </Badge>
-                    </div>
-                    <CardDescription className="text-xs font-mono">
-                      {cls.scheduleDay}, {cls.scheduleTime} • {cls.room || "Lab"}
-                    </CardDescription>
-                  </CardHeader>
-
-                  <CardContent className="space-y-2.5 pt-0">
-                    <div className="rounded bg-muted/40 p-2 text-xs">
-                      <span className="text-[10px] text-muted-foreground uppercase block font-mono">
-                        Asisten Pengampu
-                      </span>
-                      {cls.assistantAssignments.length === 0 ? (
-                        <span className="text-muted-foreground text-[11px]">Belum ditugaskan</span>
-                      ) : (
-                        <div className="space-y-0.5 mt-0.5">
-                          {cls.assistantAssignments.map((a) => (
-                            <div key={a.id} className="font-medium text-foreground truncate">
-                              {a.assistant.fullName}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </CardContent>
-
-                  <CardFooter className="pt-3 border-t border-border/50">
-                    <Link
-                      href={`/practicums/${practicum.id}/classes/${cls.id}`}
-                      className="w-full"
-                    >
-                      <Button variant="outline" size="sm" className="w-full text-xs justify-between">
-                        <span>Workspace Kelas & Sesi</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
-                  </CardFooter>
-                </Card>
-              ))
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="rubric" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Konfigurasi Bobot Penilaian</h3>
-              <p className="text-xs text-muted-foreground">
-                Total akumulasi bobot saat ini:{" "}
-                <span className={`font-mono font-bold ${Math.round(totalWeight) === 100 ? "text-emerald-500" : "text-amber-500"}`}>
-                  {totalWeight}% {Math.round(totalWeight) === 100 ? "(Sesuai Target 100%)" : "(Perhatian: Belum 100%)"}
-                </span>
-              </p>
-            </div>
-            {canManage && <GradingComponentDialog practicumId={practicum.id} />}
-          </div>
-
-          <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Urutan</TableHead>
-                    <TableHead>Nama Komponen</TableHead>
-                    <TableHead>Bobot (%)</TableHead>
-                    <TableHead>Tipe Penilaian</TableHead>
-                    <TableHead>Metode Agregasi Sesi</TableHead>
-                    <TableHead>Skor Maks</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {practicum.gradingComponents.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
-                        Belum ada komponen penilaian diset.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    practicum.gradingComponents.map((gc) => (
-                      <TableRow key={gc.id}>
-                        <TableCell className="font-mono text-xs">{gc.order}</TableCell>
-                        <TableCell className="font-semibold text-foreground">{gc.name}</TableCell>
-                        <TableCell className="font-mono font-bold text-primary">
-                          {Number(gc.weight) * 100}%
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={gc.isPerSession ? "default" : "outline"} className="text-[10px]">
-                            {gc.isPerSession ? "Per-Sesi Pertemuan" : "Tingkat Praktikum"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {gc.aggregationMethod ? (
-                            <Badge variant="outline" className="text-[10px] font-mono">
-                              {gc.aggregationMethod}
-                            </Badge>
-                          ) : (
-                            "-"
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{Number(gc.maxScore)}</TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="letters" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Tabel Konversi Huruf Mutu</h3>
-              <p className="text-xs text-muted-foreground">Standar rentang skor akhir untuk menghasilkan huruf dan bobot mutu.</p>
-            </div>
-          </div>
-
-          <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Huruf Mutu</TableHead>
-                    <TableHead>Rentang Nilai Akhir (Skor)</TableHead>
-                    <TableHead>Bobot Angka (Grade Point)</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {practicum.gradeLetters.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={3} className="text-center py-6 text-muted-foreground">
-                        Belum ada konversi huruf diset.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    practicum.gradeLetters.map((gl) => (
-                      <TableRow key={gl.id}>
-                        <TableCell className="font-mono font-bold text-base text-primary">
-                          {gl.letter}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {Number(gl.minScore).toFixed(2)} — {Number(gl.maxScore).toFixed(2)}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs font-semibold">
-                          {Number(gl.gradePoint).toFixed(2)}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="assignments" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Daftar Penugasan Praktikum</h3>
-              <p className="text-xs text-muted-foreground">Tugas, laporan praktikum, kuis & responsi yang dibuka pada praktikum ini.</p>
-            </div>
-          </div>
-
-          <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Judul Tugas</TableHead>
-                    <TableHead>Tipe</TableHead>
-                    <TableHead>Deadline</TableHead>
-                    <TableHead>Penalti Terlambat</TableHead>
-                    <TableHead>Aksi</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {practicum.assignments.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
-                        Belum ada tugas dibuat untuk praktikum ini.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    practicum.assignments.map((asg) => (
-                      <TableRow key={asg.id}>
-                        <TableCell className="font-medium text-foreground">{asg.title}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="text-[10px] font-mono">
-                            {asg.type}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-amber-500">
-                          {formatDateTime(asg.deadline)}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {asg.latePenaltyPercentage ? `${Number(asg.latePenaltyPercentage)}%` : "Tidak ada"}
-                        </TableCell>
-                        <TableCell>
-                          <Button asChild size="sm" variant="outline" className="text-xs h-7">
-                            <Link href={`/practicums/${practicum.id}/submissions`}>
-                              Lihat Pengumpulan
-                            </Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+      <PracticumWorkspaceClient
+        practicumId={practicum.id}
+        practicumName={practicum.name}
+        practicumCode={practicum.code}
+        initialSection={defaultSection}
+        canManage={canManage}
+        canCreateAssignment={canCreateAssignment}
+        isSystemAdmin={userRole === "SYSTEM_ADMIN"}
+        participants={userRole === "STUDENT" ? participantRows.filter((p) => p.studentId === userId) : participantRows}
+        availableSystemStudents={availableSystemStudents}
+        classes={visibleClasses}
+        gradingComponents={practicum.gradingComponents.map((gc) => ({
+          id: gc.id,
+          name: gc.name,
+          weight: Number(gc.weight),
+          order: gc.order,
+          isPerSession: gc.isPerSession,
+          aggregationMethod: gc.aggregationMethod,
+          maxScore: Number(gc.maxScore) || 100,
+        }))}
+        gradeLetters={practicum.gradeLetters.map((gl) => ({
+          id: gl.id,
+          letter: gl.letter,
+          minScore: Number(gl.minScore),
+          maxScore: Number(gl.maxScore),
+          gradePoint: Number(gl.gradePoint),
+        }))}
+        assignments={practicum.assignments.map((asg) => ({
+          id: asg.id,
+          title: asg.title,
+          type: asg.type,
+          deadline: asg.deadline,
+          latePenaltyPercentage:
+            asg.latePenaltyPercentage !== null
+              ? Number(asg.latePenaltyPercentage)
+              : null,
+          session: asg.session,
+          _count: asg._count,
+        }))}
+        totalWeight={totalWeight}
+      />
     </div>
   );
 }
 
 export default function PracticumDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ practicumId: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2">
-        <Button asChild variant="ghost" size="sm" className="text-xs">
-          <Link href="/practicums">
-            <ArrowLeft className="h-3.5 w-3.5 mr-1" />
-            Kembali ke Katalog Praktikum
-          </Link>
-        </Button>
-      </div>
-
-      <Suspense fallback={<PracticumDetailSkeleton />}>
-        <PracticumDetailContent params={params} />
-      </Suspense>
-    </div>
+    <Suspense fallback={<PracticumDetailSkeleton />}>
+      <PracticumDetailContent params={params} searchParams={searchParams} />
+    </Suspense>
   );
 }

@@ -41,6 +41,9 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { formatDateTime } from "@/lib/utils";
+import type { HeaderNotificationItem } from "@/components/layout/dashboard-header";
+
 interface StudentNavbarProps {
   user: {
     id: string;
@@ -49,6 +52,8 @@ interface StudentNavbarProps {
     role: string;
     nim?: string | null;
   };
+  notifications?: HeaderNotificationItem[];
+  unreadCount?: number;
 }
 
 const studentNavLinks = [
@@ -79,7 +84,11 @@ const studentNavLinks = [
   },
 ];
 
-export function StudentNavbar({ user }: StudentNavbarProps) {
+export function StudentNavbar({
+  user,
+  notifications = [],
+  unreadCount = 0,
+}: StudentNavbarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [openCommand, setOpenCommand] = React.useState(false);
@@ -199,7 +208,11 @@ export function StudentNavbar({ user }: StudentNavbarProps) {
                 title="Notifikasi Praktikum"
               >
                 <Bell className="h-4 w-4" />
-                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_8px_#ff2d78] animate-pulse" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 px-0.5 items-center justify-center rounded-full bg-primary text-[9px] font-mono font-bold text-white shadow-[0_0_8px_#ff2d78]">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80 p-0 border border-border shadow-xl">
@@ -208,29 +221,41 @@ export function StudentNavbar({ user }: StudentNavbarProps) {
                   <Bell className="h-4 w-4 text-primary" />
                   <span className="text-xs font-semibold">Notifikasi Praktikan</span>
                 </div>
-                <Badge variant="neonPink" className="text-[10px] font-mono">
-                  Aktif
+                <Badge variant={unreadCount > 0 ? "neonPink" : "outline"} className="text-[10px] font-mono">
+                  {unreadCount} Baru
                 </Badge>
               </div>
               <div className="max-h-72 overflow-y-auto divide-y divide-border/40 text-xs">
-                <div className="p-3 hover:bg-muted/40 transition-colors">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                    <span className="font-semibold text-primary">Tenggat Laporan</span>
-                    <span>Minggu Ini</span>
+                {notifications.length === 0 ? (
+                  <div className="p-6 text-center text-muted-foreground">
+                    Kotak notifikasi Anda masih kosong.
                   </div>
-                  <p className="font-medium text-foreground">
-                    Periksa batas waktu pengumpulan laporan modul aktif
-                  </p>
-                </div>
-                <div className="p-3 hover:bg-muted/40 transition-colors">
-                  <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
-                    <span className="font-semibold text-secondary">Sinkronisasi Nilai</span>
-                    <span>Terbaru</span>
-                  </div>
-                  <p className="font-medium text-foreground">
-                    Transkrip komponen nilai praktikum telah diperbarui
-                  </p>
-                </div>
+                ) : (
+                  notifications.map((notif) => (
+                    <Link
+                      key={notif.id}
+                      href="/notifications"
+                      className={`block p-3 hover:bg-muted/40 transition-colors ${
+                        !notif.isRead ? "bg-primary/5" : ""
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1 gap-2">
+                        <span className="font-semibold text-primary font-mono text-[10px]">
+                          {notif.type}
+                        </span>
+                        <span className="shrink-0 font-mono text-[10px]">
+                          {formatDateTime(notif.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-medium text-foreground line-clamp-1">
+                        {notif.title}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
+                        {notif.message}
+                      </p>
+                    </Link>
+                  ))
+                )}
               </div>
               <div className="p-2 border-t border-border/50 bg-muted/10 text-center">
                 <Link

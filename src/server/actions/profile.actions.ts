@@ -1,6 +1,6 @@
 "use server";
 
-import { updateTag } from "next/cache";
+import { updateTag, revalidateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
@@ -13,16 +13,32 @@ export async function updateProfileAction(formData: {
   const session = await auth();
   if (!session?.user) throw new Error("Unauthorized");
 
+  const fullName = formData.fullName.trim();
+  const email = formData.email ? formData.email.trim() : null;
+  const phone = formData.phone ? formData.phone.trim() : null;
+
+  if (!fullName) {
+    throw new Error("Nama lengkap tidak boleh kosong.");
+  }
+
+  if (email) {
+    const existing = await prisma.user.findFirst({
+      where: { email, NOT: { id: session.user.id } },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new Error("Alamat email sudah digunakan oleh akun lain.");
+    }
+  }
+
   const updated = await prisma.user.update({
     where: { id: session.user.id },
-    data: {
-      fullName: formData.fullName.trim(),
-      email: formData.email ? formData.email.trim() : null,
-      phone: formData.phone || null,
-    },
+    data: { fullName, email, phone },
   });
 
   updateTag(`user-${session.user.id}`);
+  updateTag(`user-profile-${session.user.id}`);
+  revalidateTag("users-list", "max");
   return { success: true, data: updated };
 }
 
@@ -32,6 +48,10 @@ export async function changePasswordAction(formData: {
 }) {
   const session = await auth();
   if (!session?.user) throw new Error("Unauthorized");
+
+  if (!formData.newPass || formData.newPass.length < 6) {
+    throw new Error("Password baru minimal harus terdiri dari 6 karakter.");
+  }
 
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
@@ -62,5 +82,6 @@ export async function changePasswordAction(formData: {
     },
   });
 
+  revalidateTag("audit-logs", "max");
   return { success: true };
 }

@@ -13,6 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EnrollStudentDialog } from "@/components/classes/enroll-student-dialog";
 import { AssignAssistantDialog } from "@/components/classes/assign-assistant-dialog";
+import { RemoveClassStudentButton } from "@/components/classes/remove-class-student-button";
+import { ClassAssistantActions } from "@/components/classes/class-assistant-actions";
 import {
   CalendarDays,
   Users,
@@ -45,7 +47,7 @@ async function ClassWorkspaceContent({
   const { practicumId, classId } = await params;
   const pClass = await getClassWithDetails(classId);
 
-  if (!pClass) {
+  if (!pClass || pClass.practicumId !== practicumId) {
     notFound();
   }
 
@@ -186,15 +188,14 @@ async function ClassWorkspaceContent({
                   </CardContent>
 
                   <CardFooter className="pt-3 border-t border-border/50">
-                    <Link
-                      href={`/practicums/${practicumId}/classes/${classId}/sessions/${sess.id}`}
-                      className="w-full"
-                    >
-                      <Button variant="outline" size="sm" className="w-full text-xs justify-between">
+                    <Button asChild variant="outline" size="sm" className="w-full text-xs justify-between">
+                      <Link
+                        href={`/practicums/${practicumId}/classes/${classId}/sessions/${sess.id}`}
+                      >
                         <span>Workspace Sesi & Presensi</span>
                         <ArrowRight className="h-3.5 w-3.5" />
-                      </Button>
-                    </Link>
+                      </Link>
+                    </Button>
                   </CardFooter>
                 </Card>
               ))
@@ -203,14 +204,20 @@ async function ClassWorkspaceContent({
         </TabsContent>
 
         <TabsContent value="students" className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Daftar Praktikan Terdaftar</h3>
-              <p className="text-xs text-muted-foreground">Kapasitas: {pClass.studentEnrollments.length} dari {pClass.maxStudents} mahasiswa.</p>
+              <h3 className="text-sm font-semibold text-foreground">Daftar Praktikan di Kelas Shift Ini</h3>
+              <p className="text-xs text-muted-foreground">
+                Kapasitas terisi: {pClass.studentEnrollments.length} dari {pClass.maxStudents} kursi (diambil dari daftar Peserta Praktikum {pClass.practicum.code}).
+              </p>
             </div>
             {canManage && (
               <EnrollStudentDialog
+                practicumId={practicumId}
+                practicumCode={pClass.practicum.code}
                 practicumClassId={pClass.id}
+                className={pClass.name}
+                remainingSeats={pClass.maxStudents - pClass.studentEnrollments.length}
                 students={availableStudents}
               />
             )}
@@ -226,13 +233,14 @@ async function ClassWorkspaceContent({
                     <TableHead>Nama Mahasiswa</TableHead>
                     <TableHead>Email</TableHead>
                     <TableHead>No. HP / WhatsApp</TableHead>
+                    {canManage && <TableHead className="text-right">Aksi</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {pClass.studentEnrollments.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                        Belum ada praktikan terdaftar di kelas ini.
+                      <TableCell colSpan={canManage ? 6 : 5} className="text-center py-8 text-muted-foreground">
+                        Belum ada praktikan ditempatkan di kelas shift ini.
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -253,6 +261,15 @@ async function ClassWorkspaceContent({
                         <TableCell className="font-mono text-xs text-muted-foreground">
                           {enr.student.phone || "-"}
                         </TableCell>
+                        {canManage && (
+                          <TableCell className="text-right">
+                            <RemoveClassStudentButton
+                              practicumClassId={pClass.id}
+                              studentId={enr.student.id}
+                              studentName={enr.student.fullName}
+                            />
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))
                   )}
@@ -284,23 +301,33 @@ async function ClassWorkspaceContent({
               </div>
             ) : (
               pClass.assistantAssignments.map((a) => (
-                <Card key={a.id} className="p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="h-9 w-9 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
+                <Card key={a.id} className="p-4 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 shrink-0 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
                       {a.assistant.fullName.slice(0, 2).toUpperCase()}
                     </div>
-                    <div>
-                      <div className="font-semibold text-xs text-foreground">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-foreground truncate">
                         {a.assistant.fullName}
                       </div>
-                      <div className="text-[11px] text-muted-foreground font-mono">
+                      <div className="text-[11px] text-muted-foreground font-mono truncate">
                         {a.assistant.nim || a.assistant.email}
                       </div>
                     </div>
                   </div>
-                  <Badge variant="outline" className="text-[10px] font-mono">
-                    Asprak
-                  </Badge>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Badge variant="outline" className="text-[10px] font-mono">
+                      Asprak
+                    </Badge>
+                    {canManage && (
+                      <ClassAssistantActions
+                        practicumClassId={pClass.id}
+                        assistantId={a.assistant.id}
+                        assistantName={a.assistant.fullName}
+                        availableAssistants={availableAssistants}
+                      />
+                    )}
+                  </div>
                 </Card>
               ))
             )}

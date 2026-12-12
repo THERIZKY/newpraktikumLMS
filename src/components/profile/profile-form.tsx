@@ -49,6 +49,10 @@ export function ProfileForm({
       toast.error("Isi password lama dan password baru");
       return;
     }
+    if (newPass.length < 6) {
+      toast.error("Password baru minimal 6 karakter");
+      return;
+    }
     setIsChangingPass(true);
     try {
       await changePasswordAction({ oldPass, newPass });
@@ -155,6 +159,7 @@ export function ProfileForm({
                 id="prof-newpass"
                 type="password"
                 placeholder="Minimal 6 karakter..."
+                minLength={6}
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
                 required

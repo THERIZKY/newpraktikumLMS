@@ -60,8 +60,12 @@ export async function getSessionWorkspace(sessionId: string) {
         include: {
           practicum: {
             include: {
+              laboratory: { select: { adminId: true } },
               gradingComponents: { orderBy: { order: "asc" } },
             },
+          },
+          assistantAssignments: {
+            select: { assistantId: true },
           },
           studentEnrollments: {
             where: { status: "ACTIVE" },

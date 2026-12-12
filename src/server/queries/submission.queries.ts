@@ -18,6 +18,12 @@ export async function getSubmissionsList(options: {
     options.studentId ? `submissions-student-${options.studentId}` : "staff-submissions"
   );
 
+  const validStatus =
+    options.status &&
+    Object.values(SubmissionStatus).includes(options.status as SubmissionStatus)
+      ? (options.status as SubmissionStatus)
+      : undefined;
+
   const submissionsRaw = await prisma.submission.findMany({
     where: {
       ...(options.practicumId && { assignment: { practicumId: options.practicumId } }),
@@ -27,7 +33,7 @@ export async function getSubmissionsList(options: {
           practicum: { laboratory: { adminId: options.labAdminId } },
         },
       }),
-      ...(options.status && { status: options.status as SubmissionStatus }),
+      ...(validStatus && { status: validStatus }),
       ...(options.studentId && { studentEnrollment: { studentId: options.studentId } }),
       ...(options.assistantId && {
         studentEnrollment: {
@@ -75,13 +81,20 @@ export async function getSubmissionsList(options: {
   return sanitizeData(formattedSubmissions);
 }
 
-export async function getStudentActiveAssignments(studentId: string) {
+export async function getStudentActiveAssignments(
+  studentId: string,
+  practicumId?: string
+) {
   "use cache: private";
   cacheLife("session_schedule");
   cacheTag("submissions", `submissions-student-${studentId}`, `enrollments-${studentId}`);
 
   const enrollments = await prisma.studentEnrollment.findMany({
-    where: { studentId, status: "ACTIVE" },
+    where: {
+      studentId,
+      status: "ACTIVE",
+      ...(practicumId && { practicumClass: { practicumId } }),
+    },
     include: {
       practicumClass: {
         include: {

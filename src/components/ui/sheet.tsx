@@ -81,8 +81,18 @@ export function SheetContent({
 }: React.HTMLAttributes<HTMLDivElement> & { side?: "left" | "right" }) {
   const ctx = React.useContext(SheetContext);
   if (!ctx) throw new Error("SheetContent must be used within Sheet");
+  const { open, onOpenChange } = ctx;
 
-  if (!ctx.open) return null;
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onOpenChange(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onOpenChange]);
+
+  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex">
@@ -94,6 +104,8 @@ export function SheetContent({
 
       {/* Drawer */}
       <div
+        role="dialog"
+        aria-modal="true"
         className={cn(
           "fixed z-50 gap-4 bg-card text-card-foreground p-6 shadow-2xl transition ease-in-out duration-300 border-border flex flex-col overflow-y-auto",
           side === "right" &&

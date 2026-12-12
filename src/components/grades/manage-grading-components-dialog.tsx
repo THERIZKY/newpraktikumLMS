@@ -33,11 +33,11 @@ import { AggregationMethod } from "@prisma/client";
 export interface GradingComponentItem {
   id: string;
   name: string;
-  weight: number | string | any;
+  weight: number | string | { toString(): string };
   order: number;
   isPerSession: boolean;
   aggregationMethod: AggregationMethod | null;
-  maxScore: number | string | any;
+  maxScore: number | string | { toString(): string };
 }
 
 export function ManageGradingComponentsDialog({
