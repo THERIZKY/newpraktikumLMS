@@ -1,6 +1,8 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
+import { isValidUuid } from "@/lib/utils";
 import {
   getSubmissionsList,
   getStudentActiveAssignments,
@@ -31,24 +33,28 @@ async function SubmissionsContent({
   await connection();
   const { practicumId, status } = await searchParams;
   const session = await auth();
+  if (!session?.user) {
+    redirect("/login");
+  }
 
-  const isStudent = session?.user?.role === "STUDENT";
-  const isAssistant = session?.user?.role === "ASSISTANT";
-  const isLabAdmin = session?.user?.role === "LAB_ADMIN";
+  const validPracticumId = isValidUuid(practicumId) ? practicumId : undefined;
+  const isStudent = session.user.role === "STUDENT";
+  const isAssistant = session.user.role === "ASSISTANT";
+  const isLabAdmin = session.user.role === "LAB_ADMIN";
   const canReview = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
-    session?.user?.role || ""
+    session.user.role || ""
   );
 
   const [formattedSubmissions, studentAssignments] = await Promise.all([
     getSubmissionsList({
-      practicumId,
+      practicumId: validPracticumId,
       status,
-      studentId: isStudent ? session?.user?.id : undefined,
-      assistantId: isAssistant ? session?.user?.id : undefined,
-      labAdminId: isLabAdmin ? session?.user?.id : undefined,
+      studentId: isStudent ? session.user.id : undefined,
+      assistantId: isAssistant ? session.user.id : undefined,
+      labAdminId: isLabAdmin ? session.user.id : undefined,
     }),
-    isStudent && session?.user?.id
-      ? getStudentActiveAssignments(session.user.id)
+    isStudent
+      ? getStudentActiveAssignments(session.user.id, validPracticumId)
       : Promise.resolve(undefined),
   ]);
 

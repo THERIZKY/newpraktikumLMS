@@ -94,7 +94,7 @@ export function EnrollStudentDialog({
         studentIds: ids,
       });
 
-      toast.success(`${res.enrolledCount} Praktikan Berhasil Dimasukkan ke Kelas`, {
+      toast.success(`${res.enrolledCount} Praktikan Berhasil Dimasukkan ke Kelompok`, {
         description: `Peserta telah terdaftar aktif di ${className}.`,
       });
       setOpen(false);
@@ -113,7 +113,7 @@ export function EnrollStudentDialog({
       <DialogTrigger asChild>
         <Button size="sm" className="text-xs">
           <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-          Daftarkan Peserta ke Kelas
+          Daftarkan Peserta ke Kelompok
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
@@ -134,7 +134,7 @@ export function EnrollStudentDialog({
             <DialogDescription>
               Hanya peserta yang sudah didaftarkan oleh Lab Admin pada{" "}
               <strong className="text-foreground">Peserta Praktikum ({practicumCode})</strong>{" "}
-              dan belum memiliki shift kelas yang dapat dipilih di sini.
+              dan belum memiliki kelompok yang dapat dipilih di sini.
             </DialogDescription>
           </DialogHeader>
 
@@ -148,10 +148,10 @@ export function EnrollStudentDialog({
                 <AlertTriangle className="mx-auto h-6 w-6 text-amber-400" />
                 <div className="space-y-1">
                   <p className="font-semibold text-foreground">
-                    Belum Ada Peserta Praktikum yang Siap Dimasukkan ke Kelas
+                    Belum Ada Peserta Praktikum yang Siap Dimasukkan ke Kelompok
                   </p>
                   <p className="text-muted-foreground leading-relaxed">
-                    Seluruh peserta praktikum sudah ditempatkan di kelas shift, atau Anda belum menambahkan mahasiswa ke daftar <strong>Peserta Praktikum {practicumCode}</strong>.
+                    Seluruh peserta praktikum sudah ditempatkan di kelompok &amp; jadwal, atau Anda belum menambahkan mahasiswa ke daftar <strong>Peserta Praktikum {practicumCode}</strong>.
                   </p>
                 </div>
                 <Button asChild size="sm" variant="outline" className="text-xs">
@@ -284,7 +284,7 @@ export function EnrollStudentDialog({
                     Mendaftarkan...
                   </>
                 ) : (
-                  `Enroll ${selectedIds.size} Peserta ke Kelas`
+                  `Enroll ${selectedIds.size} Peserta ke Kelompok`
                 )}
               </Button>
             )}

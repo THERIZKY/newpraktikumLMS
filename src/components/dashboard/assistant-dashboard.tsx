@@ -10,7 +10,9 @@ import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  CalendarClock,
 } from "lucide-react";
+import { formatDate } from "@/lib/utils";
 
 export async function AssistantDashboard({ assistantId }: { assistantId: string }) {
   const stats = await getAssistantStats(assistantId);
@@ -53,7 +55,7 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
         <Card className="border-border/60">
           <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
             <CardTitle className="text-xs font-mono font-medium text-muted-foreground uppercase">
-              Kelas Diampu
+              Praktikum Diampu
             </CardTitle>
             <div className="p-2 rounded bg-primary/10 text-primary">
               <BookOpen className="h-4 w-4" />
@@ -61,10 +63,10 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-numbers">
-              {stats.assignedClasses.length} Kelas
+              {stats.assignedPracticums.length} Praktikum
             </div>
             <p className="text-[11px] text-muted-foreground mt-1">
-              {stats.totalStudents} Praktikan Terdaftar
+              {stats.assignedClasses.length} Kelompok • {stats.totalStudents} Praktikan
             </p>
           </CardContent>
         </Card>
@@ -80,7 +82,7 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold tabular-numbers text-amber-500">
-              {stats.pendingSubmissions.length}
+              {stats.pendingSubmissionsCount}
             </div>
             <p className="text-[11px] text-muted-foreground mt-1">
               Antrean Versi Laporan & Revisi
@@ -108,6 +110,54 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
         </Card>
       </div>
 
+      {/* Rotation Schedule (only when assistant has per-session assignments e.g. Fisika Dasar) */}
+      {stats.assignedSessions.length > 0 && (
+        <Card className="border-secondary/40">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-semibold flex items-center gap-2">
+              <CalendarClock className="h-4 w-4 text-secondary" />
+              Jadwal Sesi Pertemuan Ditugaskan ({stats.assignedSessions.length} Sesi)
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Daftar kelompok &amp; pertemuan spesifik yang dijadwalkan untuk Anda pada praktikum mode rotasi asprak.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {stats.assignedSessions.map((sess) => (
+              <div
+                key={sess.id}
+                className="rounded-lg border border-border/70 bg-muted/20 p-3.5 flex flex-col justify-between gap-2.5 hover:border-secondary/50 transition-colors"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="neonCyan" className="text-[10px] font-mono">
+                      {sess.practicumClass.practicum.code} • Sesi {sess.sessionNumber}
+                    </Badge>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {formatDate(sess.date)}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-foreground truncate">
+                    {sess.practicumClass.name} — {sess.title}
+                  </div>
+                  <div className="text-[11px] font-mono text-muted-foreground">
+                    {sess.startTime} - {sess.endTime} • {sess.practicumClass.room || "Lab Utama"}
+                  </div>
+                </div>
+                <Button asChild size="sm" variant="outline" className="text-xs h-7 w-full justify-between">
+                  <Link
+                    href={`/practicums/${sess.practicumClass.practicumId}/classes/${sess.practicumClassId}/sessions/${sess.id}`}
+                  >
+                    <span>Buka Sesi &amp; Presensi</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </Link>
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Grid: Assigned Classes & Pending Submissions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Classes Diampu */}
@@ -115,16 +165,18 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-semibold flex items-center gap-2">
               <BookOpen className="h-4 w-4 text-primary" />
-              Kelas Praktikum Anda
+              Kelompok &amp; Jadwal Praktikum Anda
             </CardTitle>
             <CardDescription className="text-xs">
-              Pilih kelas untuk mengelola sesi pertemuan & presensi praktikan.
+              Pilih kelompok untuk mengelola sesi pertemuan &amp; presensi praktikan.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             {stats.assignedClasses.length === 0 ? (
               <p className="text-xs text-muted-foreground py-6 text-center">
-                Anda belum ditugaskan mengampu kelas praktikum apapun.
+                {stats.assignedPracticums.length > 0
+                  ? "Praktikum yang Anda ampu belum memiliki kelompok aktif."
+                  : "Anda belum ditugaskan mengampu praktikum apapun."}
               </p>
             ) : (
               stats.assignedClasses.map((cls) => (
@@ -152,7 +204,7 @@ export async function AssistantDashboard({ assistantId }: { assistantId: string 
 
                     <Button asChild size="sm" variant="outline" className="text-xs h-8">
                       <Link href={`/practicums/${cls.practicumId}/classes/${cls.id}`}>
-                        Buka Kelas
+                        Buka Kelompok
                         <ArrowRight className="h-3 w-3 ml-1" />
                       </Link>
                     </Button>

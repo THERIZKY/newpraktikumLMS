@@ -223,7 +223,7 @@ export function PracticumParticipantsPanel({
           studentIds: ids,
         });
         toast.success(`${res.addedCount} Peserta Ditambahkan ke Praktikum`, {
-          description: "Sekarang Anda dapat menempatkan peserta tersebut ke Kelas Shift.",
+          description: "Sekarang Anda dapat menempatkan peserta tersebut ke Kelompok & Jadwal.",
         });
         setCheckedCandidateIds(new Set());
         setAddOpen(false);
@@ -302,7 +302,7 @@ export function PracticumParticipantsPanel({
                 Aturan Pendaftaran Peserta Praktikum ({practicumCode})
               </p>
               <p className="text-muted-foreground leading-relaxed">
-                Lab Admin <strong className="text-foreground">hanya dapat menambahkan mahasiswa yang akunnya sudah terdaftar oleh System Admin</strong>. Jika NIM belum ditemukan, minta System Admin membuatkan akun di menu <em>Kelola Pengguna</em> terlebih dahulu. Setelah terdaftar di sini, masukkan peserta ke <strong>Kelas & Jadwal Shift</strong>.
+                Lab Admin <strong className="text-foreground">hanya dapat menambahkan mahasiswa yang akunnya sudah terdaftar oleh System Admin</strong>. Jika NIM belum ditemukan, minta System Admin membuatkan akun di menu <em>Kelola Pengguna</em> terlebih dahulu. Setelah terdaftar di sini, masukkan peserta ke <strong>Kelompok &amp; Jadwal</strong>.
               </p>
             </div>
           </div>
@@ -314,7 +314,7 @@ export function PracticumParticipantsPanel({
               onClick={onJumpToClasses}
               className="shrink-0 text-xs border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
             >
-              Bagi {unassignedCount} Peserta ke Kelas →
+              Bagi {unassignedCount} Peserta ke Kelompok →
             </Button>
           )}
         </div>
@@ -326,7 +326,7 @@ export function PracticumParticipantsPanel({
           <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input
-              placeholder="Cari NIM, nama, atau kelas shift..."
+              placeholder="Cari NIM, nama, atau kelompok..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-8 h-8 text-xs bg-surface-low"
@@ -354,7 +354,7 @@ export function PracticumParticipantsPanel({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              Belum Dapat Shift ({unassignedCount})
+              Belum Dapat Kelompok ({unassignedCount})
             </button>
             <button
               type="button"
@@ -365,7 +365,7 @@ export function PracticumParticipantsPanel({
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              Sudah Dapat Shift ({assignedCount})
+              Sudah Dapat Kelompok ({assignedCount})
             </button>
           </div>
         </div>
@@ -663,7 +663,7 @@ export function PracticumParticipantsPanel({
                 <TableHead>NIM</TableHead>
                 <TableHead>Nama Mahasiswa</TableHead>
                 <TableHead>Kontak Email / HP</TableHead>
-                <TableHead>Penempatan Kelas Shift</TableHead>
+                <TableHead>Penempatan Kelompok &amp; Jadwal</TableHead>
                 {canManage && <TableHead className="text-right">Aksi</TableHead>}
               </TableRow>
             </TableHeader>
@@ -727,7 +727,7 @@ export function PracticumParticipantsPanel({
                           </Badge>
                         ) : (
                           <Badge variant="late" className="text-[10px] font-mono">
-                            Belum Masuk Kelas Shift
+                            Belum Masuk Kelompok
                           </Badge>
                         )}
                       </TableCell>
@@ -772,7 +772,7 @@ export function PracticumParticipantsPanel({
                 <>
                   Mengeluarkan{" "}
                   <strong className="text-foreground">{pendingRemove[0].fullName}</strong>{" "}
-                  dari <strong>{practicumCode}</strong> juga akan menghapus penempatannya pada kelas shift praktikum ini (akun mahasiswa di System Admin tetap aman).
+                  dari <strong>{practicumCode}</strong> juga akan menghapus penempatannya pada kelompok praktikum ini (akun mahasiswa di System Admin tetap aman).
                 </>
               ) : (
                 <>
@@ -780,7 +780,7 @@ export function PracticumParticipantsPanel({
                   <strong className="text-foreground">
                     {pendingRemove?.length || 0} peserta terpilih
                   </strong>{" "}
-                  dari <strong>{practicumCode}</strong> juga akan menghapus penempatan kelas shift mereka pada praktikum ini (akun utama di System Admin tetap aman).
+                  dari <strong>{practicumCode}</strong> juga akan menghapus penempatan kelompok mereka pada praktikum ini (akun utama di System Admin tetap aman).
                 </>
               )}
             </DialogDescription>

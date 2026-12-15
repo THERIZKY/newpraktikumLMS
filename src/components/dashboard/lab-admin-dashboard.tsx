@@ -34,7 +34,7 @@ export async function LabAdminDashboard({ userId }: { userId: string }) {
               Lab Admin Workspace
             </h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Kelola mata praktikum, skema penilaian, kelas shift, serta publikasi nilai akhir.
+              Kelola mata praktikum, skema penilaian, kelompok &amp; jadwal, serta publikasi nilai akhir.
             </p>
           </div>
 
@@ -92,7 +92,7 @@ export async function LabAdminDashboard({ userId }: { userId: string }) {
         <Card className="border-border/60">
           <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
             <CardTitle className="text-xs font-mono font-medium text-muted-foreground uppercase">
-              Kelas & Mahasiswa
+              Kelompok &amp; Mahasiswa
             </CardTitle>
             <div className="p-2 rounded bg-cyan-500/10 text-cyan-400">
               <Users className="h-4 w-4" />
@@ -103,7 +103,7 @@ export async function LabAdminDashboard({ userId }: { userId: string }) {
               {stats.totalStudents}
             </div>
             <p className="text-[11px] text-muted-foreground mt-1">
-              Terdaftar di {stats.totalClasses} Kelas Shift
+              Terdaftar di {stats.totalClasses} Kelompok &amp; Jadwal
             </p>
           </CardContent>
         </Card>

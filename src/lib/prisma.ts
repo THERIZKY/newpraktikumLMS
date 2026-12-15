@@ -2,8 +2,11 @@ import { Pool } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
+const PRISMA_SCHEMA_VERSION = "2026-12-15-practicum-assistants-v1";
+
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
+  prismaSchemaVersion?: string;
   pgPool?: Pool;
 };
 
@@ -24,7 +27,8 @@ function createPrismaClient() {
 }
 
 const cachedClient =
-  globalForPrisma.prisma && "practicumParticipant" in globalForPrisma.prisma
+  globalForPrisma.prisma &&
+  globalForPrisma.prismaSchemaVersion === PRISMA_SCHEMA_VERSION
     ? globalForPrisma.prisma
     : undefined;
 
@@ -32,4 +36,5 @@ export const prisma = cachedClient ?? createPrismaClient();
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
+  globalForPrisma.prismaSchemaVersion = PRISMA_SCHEMA_VERSION;
 }

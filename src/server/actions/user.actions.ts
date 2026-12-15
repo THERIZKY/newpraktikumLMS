@@ -245,6 +245,10 @@ export async function deleteUsersAction(userIds: string[]) {
       where: { gradedBy: { in: validIds } },
       data: { gradedBy: session.user.id },
     });
+    await tx.sessionGrade.updateMany({
+      where: { gradedById: { in: validIds } },
+      data: { gradedById: session.user.id },
+    });
     await tx.attendance.updateMany({
       where: { recordedBy: { in: validIds } },
       data: { recordedBy: session.user.id },

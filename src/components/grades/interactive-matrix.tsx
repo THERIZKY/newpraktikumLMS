@@ -8,13 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { saveGradeScoreAction, publishFinalGradesAction } from "@/server/actions/grading.actions";
 import {
+  isWeeklySystemComponent,
   resolveGradeLetter,
   type GradeLetterRule,
   type StudentGradeResult,
 } from "@/lib/grading";
 import { formatWeightPercent } from "@/lib/utils";
+import type { GradingComponentSystemType } from "@prisma/client";
 import { toast } from "sonner";
-import { Send, Search, Loader2, FileSpreadsheet } from "lucide-react";
+import { Send, Search, Loader2, FileSpreadsheet, Sparkles, Eye } from "lucide-react";
 
 interface ComponentInfo {
   id: string;
@@ -22,6 +24,8 @@ interface ComponentInfo {
   weight: number | string | { toString(): string };
   maxScore?: number;
   isPerSession: boolean;
+  isSystemLocked?: boolean;
+  systemType?: GradingComponentSystemType | null;
 }
 
 export function InteractiveMatrix({
@@ -31,6 +35,8 @@ export function InteractiveMatrix({
   initialStudents,
   canPublish,
   canEditScores,
+  canExport = false,
+  isReadOnlyAdmin = false,
 }: {
   practicumId: string;
   components: ComponentInfo[];
@@ -38,6 +44,8 @@ export function InteractiveMatrix({
   initialStudents: StudentGradeResult[];
   canPublish: boolean;
   canEditScores: boolean;
+  canExport?: boolean;
+  isReadOnlyAdmin?: boolean;
 }) {
   const router = useRouter();
   const [search, setSearch] = React.useState("");
@@ -67,8 +75,11 @@ export function InteractiveMatrix({
     componentId: string,
     rawValue: number
   ) => {
+    if (!canEditScores) return;
     const compInfo = components.find((c) => c.id === componentId);
-    const maxScore = compInfo?.maxScore || 100;
+    if (!compInfo || isWeeklySystemComponent(compInfo)) return;
+
+    const maxScore = compInfo.maxScore || 100;
     const clampedScore = Number.isFinite(rawValue)
       ? Math.max(0, Math.min(maxScore, rawValue))
       : 0;
@@ -114,6 +125,10 @@ export function InteractiveMatrix({
     componentId: string,
     score: number
   ) => {
+    if (!canEditScores) return;
+    const compInfo = components.find((c) => c.id === componentId);
+    if (!compInfo || isWeeklySystemComponent(compInfo)) return;
+
     const key = `${enrollmentId}_${componentId}`;
     if (!dirtyKeys[key]) return;
 
@@ -184,6 +199,15 @@ export function InteractiveMatrix({
 
   return (
     <div className="space-y-4">
+      {isReadOnlyAdmin && (
+        <div className="flex items-center gap-2.5 rounded-lg border border-secondary/30 bg-secondary/10 px-3.5 py-2.5 text-xs text-secondary">
+          <Eye className="h-4 w-4 shrink-0" />
+          <span>
+            <strong>Mode Lihat (Read-Only):</strong> System Admin dapat mengelola <strong>Komponen</strong> dan mengekspor <strong>.xlsx</strong>, namun pengisian/perubahan skor mahasiswa hanya dilakukan oleh <strong>Lab Admin</strong> atau <strong>Asprak</strong>.
+          </span>
+        </div>
+      )}
+
       {/* Spreadsheet Control Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card p-3 rounded-lg border border-border/60">
         <div className="relative w-full max-w-sm">
@@ -197,21 +221,23 @@ export function InteractiveMatrix({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Download Excel Button */}
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="text-xs border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"
-          >
-            <a
-              href={`/api/practicums/${practicumId}/export/grades`}
-              download
+          {/* Download Excel Button (SYSTEM_ADMIN, LAB_ADMIN, ASSISTANT) */}
+          {canExport && (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="text-xs border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-500" />
-              Export .xlsx
-            </a>
-          </Button>
+              <a
+                href={`/api/practicums/${practicumId}/export/grades`}
+                download
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-500" />
+                Export .xlsx
+              </a>
+            </Button>
+          )}
 
           {/* Publish Final Grade Button */}
           {canPublish && (
@@ -246,16 +272,41 @@ export function InteractiveMatrix({
               <TableHead className="w-12 sticky left-0 z-20 bg-muted/90">No</TableHead>
               <TableHead className="w-36 sticky left-12 z-20 bg-muted/90">NIM</TableHead>
               <TableHead className="w-56 sticky left-48 z-20 bg-muted/90">Nama Mahasiswa</TableHead>
-              <TableHead className="w-28">Kelas</TableHead>
+              <TableHead className="w-28">Kelompok</TableHead>
 
-              {components.map((c) => (
-                <TableHead key={c.id} className="text-center font-mono text-[11px] min-w-[120px]">
-                  <div>{c.name}</div>
-                  <div className="text-[10px] text-primary font-normal">
-                    {formatWeightPercent(c.weight)}%
-                  </div>
-                </TableHead>
-              ))}
+              {components.map((c) => {
+                const isWeekly = isWeeklySystemComponent(c);
+                return (
+                  <TableHead
+                    key={c.id}
+                    className={`text-center font-mono text-[11px] min-w-[140px] ${
+                      isWeekly ? "bg-secondary/10" : ""
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      <span>{c.name}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-center gap-1.5">
+                      <span
+                        className={`text-[10px] font-normal ${
+                          isWeekly ? "text-secondary font-semibold" : "text-primary"
+                        }`}
+                      >
+                        {formatWeightPercent(c.weight)}%
+                      </span>
+                      {isWeekly && (
+                        <Badge
+                          variant="neonCyan"
+                          className="text-[9px] px-1.5 py-0 h-4 font-mono"
+                        >
+                          <Sparkles className="h-2.5 w-2.5 mr-0.5" />
+                          Auto
+                        </Badge>
+                      )}
+                    </div>
+                  </TableHead>
+                );
+              })}
 
               <TableHead className="text-right font-mono text-[11px] w-28 bg-muted/40">
                 Nilai Akhir
@@ -292,16 +343,29 @@ export function InteractiveMatrix({
                     {student.className}
                   </TableCell>
 
-                  {/* Component Score Inputs */}
+                  {/* Component Score Cells */}
                   {components.map((c) => {
                     const compResult = student.components.find((sc) => sc.componentId === c.id);
                     const currentScore = compResult ? compResult.rawScore : 0;
+                    const isWeekly = isWeeklySystemComponent(c);
                     const key = `${student.studentEnrollmentId}_${c.id}`;
                     const isSaving = savingKey === key;
 
                     return (
-                      <TableCell key={c.id} className="text-center p-1.5">
-                        {canEditScores ? (
+                      <TableCell
+                        key={c.id}
+                        className={`text-center p-1.5 ${
+                          isWeekly ? "bg-secondary/5" : ""
+                        }`}
+                      >
+                        {isWeekly ? (
+                          <span
+                            title="Dihitung otomatis dari rata-rata Total Sesi pertemuan pada kelompok mahasiswa"
+                            className="inline-flex h-8 min-w-[76px] items-center justify-center rounded border border-secondary/35 bg-secondary/10 px-2.5 font-mono text-xs font-bold text-secondary tabular-numbers select-none"
+                          >
+                            {currentScore.toFixed(2)}
+                          </span>
+                        ) : canEditScores ? (
                           <div className="relative inline-block w-20">
                             <input
                               type="number"
@@ -335,8 +399,8 @@ export function InteractiveMatrix({
                             )}
                           </div>
                         ) : (
-                          <span className="font-mono text-xs font-semibold">
-                            {currentScore}
+                          <span className="inline-flex h-8 min-w-[68px] items-center justify-center rounded border border-border/40 bg-muted/20 px-2 font-mono text-xs font-semibold text-muted-foreground tabular-numbers">
+                            {currentScore.toFixed(2).replace(/\.00$/, "")}
                           </span>
                         )}
                       </TableCell>
@@ -344,7 +408,7 @@ export function InteractiveMatrix({
                   })}
 
                   {/* Calculated Final Score */}
-                  <TableCell className="text-right font-mono font-bold text-sm text-foreground bg-muted/20">
+                  <TableCell className="text-right font-mono font-bold text-sm text-foreground bg-muted/20 tabular-numbers">
                     {student.finalScore.toFixed(2)}
                   </TableCell>
 

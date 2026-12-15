@@ -50,6 +50,19 @@ export async function getUserProfile(userId: string) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      nim: true,
+      email: true,
+      phone: true,
+      avatarUrl: true,
+      role: true,
+      isActive: true,
+      lastLoginAt: true,
+      createdAt: true,
+    },
   });
 
   return sanitizeData(user);

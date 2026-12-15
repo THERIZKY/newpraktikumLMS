@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getPracticumGradingMatrix } from "@/server/services/grading.service";
-import { formatWeightPercent } from "@/lib/utils";
+import { formatWeightPercent, isValidUuid } from "@/lib/utils";
 import ExcelJS from "exceljs";
 
 export async function GET(
@@ -17,14 +17,16 @@ export async function GET(
   ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isValidUuid(id)) {
+    return NextResponse.json({ error: "Praktikum tidak ditemukan." }, { status: 404 });
+  }
 
   const matrix = await getPracticumGradingMatrix(id);
   if (!matrix) {
     return NextResponse.json({ error: "Praktikum tidak ditemukan." }, { status: 404 });
   }
 
-  const { practicum, components } = matrix;
-  let { students } = matrix;
+  const { practicum, components, students } = matrix;
 
   if (
     session.user.role === "LAB_ADMIN" &&
@@ -33,18 +35,11 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  if (session.user.role === "ASSISTANT") {
-    const assistantClassNames = new Set(
-      practicum.classes
-        .filter((c) =>
-          c.assistantAssignments.some((a) => a.assistantId === session.user.id)
-        )
-        .map((c) => c.name)
-    );
-    if (assistantClassNames.size === 0) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-    students = students.filter((s) => assistantClassNames.has(s.className));
+  if (
+    session.user.role === "ASSISTANT" &&
+    !practicum.assistantAssignments.some((a) => a.assistantId === session.user.id)
+  ) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   const workbook = new ExcelJS.Workbook();
@@ -67,7 +62,7 @@ export async function GET(
   worksheet.getCell("A3").font = { name: "Arial", size: 10, italic: true, color: { argb: "FF64748B" } };
 
   // Table Headers
-  const headerRowValues = ["No", "NIM", "Nama Lengkap", "Kelas / Shift"];
+  const headerRowValues = ["No", "NIM", "Nama Lengkap", "Kelompok & Jadwal"];
   components.forEach((c) => {
     headerRowValues.push(`${c.name} (${formatWeightPercent(c.weight)}%)`);
   });

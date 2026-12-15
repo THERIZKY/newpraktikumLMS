@@ -1,10 +1,12 @@
 "use server";
 
-import { updateTag, revalidateTag } from "next/cache";
+import { updateTag, revalidateTag, revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { AggregationMethod, Semester } from "@prisma/client";
 import { sanitizeData } from "@/lib/serialize";
+import { validateSessionAssistantAssignment } from "@/lib/assistants";
+import { isWeeklySystemComponent, WEEKLY_COMPONENT_NAME } from "@/lib/grading";
 
 export async function createPracticumAction(formData: {
   laboratoryId: string;
@@ -14,6 +16,7 @@ export async function createPracticumAction(formData: {
   academicYear: string;
   semester: Semester;
   totalSessions: number;
+  allowPerSessionAssistant?: boolean;
 }) {
   const session = await auth();
   if (!session?.user || !["SYSTEM_ADMIN", "LAB_ADMIN"].includes(session.user.role)) {
@@ -64,35 +67,29 @@ export async function createPracticumAction(formData: {
       academicYear,
       semester: formData.semester,
       totalSessions: Math.max(1, Math.min(30, Number(formData.totalSessions) || 10)),
+      allowPerSessionAssistant: Boolean(formData.allowPerSessionAssistant),
     },
   });
 
-  // Default Standard Grading Components
+  // Default Standard Grading Components (including locked system weekly accumulation column)
   await prisma.gradingComponent.createMany({
     data: [
       {
         practicumId: practicum.id,
-        name: "Laporan Mingguan",
-        weight: 0.35,
-        order: 1,
-        isPerSession: true,
-        aggregationMethod: "AVERAGE",
+        name: WEEKLY_COMPONENT_NAME,
+        weight: 0.5,
+        order: 0,
+        isPerSession: false,
+        aggregationMethod: null,
         maxScore: 100,
-      },
-      {
-        practicumId: practicum.id,
-        name: "Keaktifan & Pre-Test",
-        weight: 0.15,
-        order: 2,
-        isPerSession: true,
-        aggregationMethod: "AVERAGE",
-        maxScore: 100,
+        isSystemLocked: true,
+        systemType: "WEEKLY_ACCUMULATION",
       },
       {
         practicumId: practicum.id,
         name: "Tugas Akhir / Responsi",
         weight: 0.5,
-        order: 3,
+        order: 1,
         isPerSession: false,
         maxScore: 100,
       },
@@ -158,8 +155,8 @@ export async function saveGradingComponentAction(formData: {
   if (!name) {
     throw new Error("Nama komponen penilaian tidak boleh kosong.");
   }
-  if (!Number.isFinite(formData.weight) || formData.weight <= 0 || formData.weight > 1) {
-    throw new Error("Bobot nilai harus antara 1% hingga 100%.");
+  if (!Number.isFinite(formData.weight) || formData.weight < 0 || formData.weight > 1) {
+    throw new Error("Bobot nilai harus antara 0% hingga 100%.");
   }
   if (!Number.isFinite(formData.maxScore) || formData.maxScore <= 0) {
     throw new Error("Skor maksimal harus lebih dari 0.");
@@ -187,18 +184,50 @@ export async function saveGradingComponentAction(formData: {
     if (!existing) {
       throw new Error("Komponen penilaian tidak ditemukan pada praktikum ini.");
     }
-    component = await prisma.gradingComponent.update({
-      where: { id: formData.id },
-      data: {
-        name,
-        weight: formData.weight,
-        order: formData.order,
-        isPerSession: formData.isPerSession,
-        aggregationMethod: formData.isPerSession ? formData.aggregationMethod || "AVERAGE" : null,
-        maxScore: formData.maxScore,
-      },
-    });
+
+    if (isWeeklySystemComponent(existing)) {
+      if (name !== existing.name) {
+        throw new Error(
+          `Nama komponen sistem "${existing.name}" tidak dapat diubah.`
+        );
+      }
+      // System-locked weekly column only allows weight (%) changes
+      component = await prisma.gradingComponent.update({
+        where: { id: formData.id },
+        data: {
+          weight: formData.weight,
+        },
+      });
+    } else {
+      if (formData.weight <= 0) {
+        throw new Error("Bobot nilai komponen kustom harus antara 1% hingga 100%.");
+      }
+      if (name.toLowerCase() === WEEKLY_COMPONENT_NAME.toLowerCase()) {
+        throw new Error(
+          `Nama "${WEEKLY_COMPONENT_NAME}" dicadangkan untuk kolom sistem otomatis.`
+        );
+      }
+      component = await prisma.gradingComponent.update({
+        where: { id: formData.id },
+        data: {
+          name,
+          weight: formData.weight,
+          order: formData.order,
+          isPerSession: formData.isPerSession,
+          aggregationMethod: formData.isPerSession ? formData.aggregationMethod || "AVERAGE" : null,
+          maxScore: formData.maxScore,
+        },
+      });
+    }
   } else {
+    if (formData.weight <= 0) {
+      throw new Error("Bobot nilai harus antara 1% hingga 100%.");
+    }
+    if (name.toLowerCase() === WEEKLY_COMPONENT_NAME.toLowerCase()) {
+      throw new Error(
+        `Nama "${WEEKLY_COMPONENT_NAME}" dicadangkan untuk kolom sistem otomatis.`
+      );
+    }
     component = await prisma.gradingComponent.create({
       data: {
         practicumId: formData.practicumId,
@@ -214,11 +243,15 @@ export async function saveGradingComponentAction(formData: {
 
   updateTag(`grading-schema-${formData.practicumId}`);
   updateTag(`grading-matrix-${formData.practicumId}`);
+  updateTag(`grades-practicum-${formData.practicumId}`);
   updateTag(`practicum-${formData.practicumId}`);
   updateTag("grades-overview");
   updateTag("practicums");
   revalidateTag(`practicum-${formData.practicumId}`, "max");
+  revalidateTag(`grades-practicum-${formData.practicumId}`, "max");
   revalidateTag("grades-overview", "max");
+  revalidatePath(`/practicums/${formData.practicumId}`);
+  revalidatePath(`/practicums/${formData.practicumId}/grades`);
 
   return { success: true, data: sanitizeData(component) };
 }
@@ -249,6 +282,11 @@ export async function deleteGradingComponentAction(componentId: string, practicu
   if (!existing) {
     throw new Error("Komponen penilaian tidak ditemukan pada praktikum ini.");
   }
+  if (isWeeklySystemComponent(existing)) {
+    throw new Error(
+      `Komponen sistem "${existing.name}" tidak dapat dihapus.`
+    );
+  }
 
   await prisma.gradingComponent.delete({
     where: { id: componentId },
@@ -256,11 +294,15 @@ export async function deleteGradingComponentAction(componentId: string, practicu
 
   updateTag(`grading-schema-${practicumId}`);
   updateTag(`grading-matrix-${practicumId}`);
+  updateTag(`grades-practicum-${practicumId}`);
   updateTag(`practicum-${practicumId}`);
   updateTag("grades-overview");
   updateTag("practicums");
   revalidateTag(`practicum-${practicumId}`, "max");
+  revalidateTag(`grades-practicum-${practicumId}`, "max");
   revalidateTag("grades-overview", "max");
+  revalidatePath(`/practicums/${practicumId}`);
+  revalidatePath(`/practicums/${practicumId}/grades`);
 
   return { success: true };
 }
@@ -499,4 +541,375 @@ export async function removePracticumParticipantsAction(payload: {
   revalidateTag("audit-logs", "max");
 
   return { success: true, removedCount };
+}
+
+async function getManagedPracticumForAssistantChange(practicumId: string) {
+  const session = await auth();
+  if (!session?.user || !["SYSTEM_ADMIN", "LAB_ADMIN"].includes(session.user.role)) {
+    throw new Error("Akses ditolak.");
+  }
+
+  const practicum = await prisma.practicum.findUnique({
+    where: { id: practicumId },
+    include: {
+      laboratory: { select: { id: true, adminId: true } },
+      classes: {
+        select: {
+          id: true,
+          sessions: { select: { id: true } },
+          studentEnrollments: {
+            where: { status: "ACTIVE" },
+            select: { studentId: true },
+          },
+        },
+      },
+      assistantAssignments: { select: { assistantId: true } },
+    },
+  });
+  if (!practicum) {
+    throw new Error("Praktikum tidak ditemukan.");
+  }
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    practicum.laboratory.adminId !== session.user.id
+  ) {
+    throw new Error("Anda hanya dapat mengelola asisten pada laboratorium yang Anda kelola.");
+  }
+
+  return { session, practicum };
+}
+
+function invalidatePracticumAssistantTags(
+  practicum: Awaited<ReturnType<typeof getManagedPracticumForAssistantChange>>["practicum"],
+  assistantIds: string[]
+) {
+  updateTag(`practicum-${practicum.id}`);
+  updateTag(`practicum-assistants-${practicum.id}`);
+  updateTag(`grading-matrix-${practicum.id}`);
+  updateTag(`lab-${practicum.laboratory.id}`);
+  updateTag("labs");
+  updateTag("practicums");
+  updateTag("grades-overview");
+  updateTag("submissions");
+  updateTag(`submissions-practicum-${practicum.id}`);
+  updateTag("audit-logs");
+
+  revalidateTag(`practicum-${practicum.id}`, "max");
+  revalidateTag("practicums", "max");
+  revalidateTag("submissions", "max");
+  revalidateTag("audit-logs", "max");
+
+  if (practicum.laboratory.adminId) {
+    revalidateTag(`lab-admin-stats-${practicum.laboratory.adminId}`, "max");
+  }
+
+  const studentIds = new Set<string>();
+  for (const cls of practicum.classes) {
+    updateTag(`class-${cls.id}`);
+    revalidateTag(`class-${cls.id}`, "max");
+    for (const s of cls.sessions) {
+      updateTag(`session-${s.id}`);
+      revalidateTag(`session-${s.id}`, "max");
+    }
+    for (const enr of cls.studentEnrollments) {
+      studentIds.add(enr.studentId);
+    }
+  }
+  for (const assistantId of new Set(assistantIds)) {
+    revalidateTag(`assistant-stats-${assistantId}`, "max");
+  }
+  for (const studentId of studentIds) {
+    revalidateTag(`student-dashboard-${studentId}`, "max");
+  }
+}
+
+export async function assignPracticumAssistantsAction(payload: {
+  practicumId: string;
+  assistantIds: string[];
+}) {
+  const uniqueIds = Array.from(
+    new Set(payload.assistantIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) {
+    throw new Error("Pilih minimal satu asisten untuk ditugaskan ke praktikum ini.");
+  }
+
+  const { session, practicum } = await getManagedPracticumForAssistantChange(
+    payload.practicumId
+  );
+
+  const validAssistants = await prisma.user.findMany({
+    where: {
+      id: { in: uniqueIds },
+      role: { in: ["ASSISTANT", "LAB_ADMIN"] },
+      isActive: true,
+    },
+    select: { id: true, fullName: true },
+  });
+  if (validAssistants.length === 0) {
+    throw new Error("Akun asisten tidak ditemukan atau berstatus nonaktif.");
+  }
+
+  const existingSet = new Set(practicum.assistantAssignments.map((a) => a.assistantId));
+  const toCreate = validAssistants.filter((a) => !existingSet.has(a.id));
+
+  if (toCreate.length > 0) {
+    await prisma.assistantAssignment.createMany({
+      data: toCreate.map((a) => ({
+        practicumId: practicum.id,
+        assistantId: a.id,
+      })),
+      skipDuplicates: true,
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: session.user.id,
+        action: "ASSIGN_PRACTICUM_ASSISTANTS",
+        entityType: "Practicum",
+        entityId: practicum.id,
+        newValues: {
+          addedCount: toCreate.length,
+          assistants: toCreate.map((a) => a.fullName),
+        },
+      },
+    });
+  }
+
+  invalidatePracticumAssistantTags(
+    practicum,
+    validAssistants.map((a) => a.id)
+  );
+
+  return { success: true, addedCount: toCreate.length };
+}
+
+export async function removePracticumAssistantAction(payload: {
+  practicumId: string;
+  assistantId: string;
+}) {
+  const { session, practicum } = await getManagedPracticumForAssistantChange(
+    payload.practicumId
+  );
+
+  await prisma.$transaction(async (tx) => {
+    const deleted = await tx.assistantAssignment.deleteMany({
+      where: {
+        practicumId: practicum.id,
+        assistantId: payload.assistantId,
+      },
+    });
+    if (deleted.count === 0) {
+      throw new Error("Penugasan asisten tidak ditemukan pada praktikum ini.");
+    }
+
+    // Clear any per-session assignments held by this assistant in this practicum
+    await tx.session.updateMany({
+      where: {
+        assistantId: payload.assistantId,
+        practicumClass: { practicumId: practicum.id },
+      },
+      data: { assistantId: null },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        userId: session.user.id,
+        action: "REMOVE_PRACTICUM_ASSISTANT",
+        entityType: "Practicum",
+        entityId: practicum.id,
+        oldValues: { assistantId: payload.assistantId },
+      },
+    });
+  });
+
+  invalidatePracticumAssistantTags(practicum, [payload.assistantId]);
+
+  return { success: true };
+}
+
+export async function replacePracticumAssistantAction(payload: {
+  practicumId: string;
+  currentAssistantId: string;
+  newAssistantId: string;
+}) {
+  if (!payload.newAssistantId || payload.newAssistantId === payload.currentAssistantId) {
+    throw new Error("Pilih asisten pengganti yang berbeda.");
+  }
+
+  const { session, practicum } = await getManagedPracticumForAssistantChange(
+    payload.practicumId
+  );
+
+  const newAssistant = await prisma.user.findFirst({
+    where: {
+      id: payload.newAssistantId,
+      role: { in: ["ASSISTANT", "LAB_ADMIN"] },
+      isActive: true,
+    },
+    select: { id: true, fullName: true },
+  });
+  if (!newAssistant) {
+    throw new Error("Akun asisten pengganti tidak ditemukan atau tidak aktif.");
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const deleted = await tx.assistantAssignment.deleteMany({
+      where: {
+        practicumId: practicum.id,
+        assistantId: payload.currentAssistantId,
+      },
+    });
+    if (deleted.count === 0) {
+      throw new Error("Penugasan asisten saat ini tidak ditemukan pada praktikum ini.");
+    }
+
+    await tx.assistantAssignment.upsert({
+      where: {
+        assistantId_practicumId: {
+          assistantId: payload.newAssistantId,
+          practicumId: practicum.id,
+        },
+      },
+      update: { assignedAt: new Date() },
+      create: {
+        assistantId: payload.newAssistantId,
+        practicumId: practicum.id,
+      },
+    });
+
+    // Transfer any per-session assignments in this practicum to the replacement assistant
+    await tx.session.updateMany({
+      where: {
+        assistantId: payload.currentAssistantId,
+        practicumClass: { practicumId: practicum.id },
+      },
+      data: { assistantId: payload.newAssistantId },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        userId: session.user.id,
+        action: "REPLACE_PRACTICUM_ASSISTANT",
+        entityType: "Practicum",
+        entityId: practicum.id,
+        oldValues: { assistantId: payload.currentAssistantId },
+        newValues: { assistantId: payload.newAssistantId, assistantName: newAssistant.fullName },
+      },
+    });
+  });
+
+  invalidatePracticumAssistantTags(practicum, [
+    payload.currentAssistantId,
+    payload.newAssistantId,
+  ]);
+
+  return { success: true };
+}
+
+export async function togglePracticumPerSessionAssistantAction(payload: {
+  practicumId: string;
+  allowPerSessionAssistant: boolean;
+}) {
+  const { session, practicum } = await getManagedPracticumForAssistantChange(
+    payload.practicumId
+  );
+
+  await prisma.practicum.update({
+    where: { id: practicum.id },
+    data: { allowPerSessionAssistant: payload.allowPerSessionAssistant },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      userId: session.user.id,
+      action: "TOGGLE_PER_SESSION_ASSISTANT",
+      entityType: "Practicum",
+      entityId: practicum.id,
+      oldValues: { allowPerSessionAssistant: practicum.allowPerSessionAssistant },
+      newValues: { allowPerSessionAssistant: payload.allowPerSessionAssistant },
+    },
+  });
+
+  invalidatePracticumAssistantTags(
+    practicum,
+    practicum.assistantAssignments.map((a) => a.assistantId)
+  );
+
+  return { success: true, allowPerSessionAssistant: payload.allowPerSessionAssistant };
+}
+
+export async function assignSessionAssistantAction(payload: {
+  sessionId: string;
+  assistantId: string | null;
+}) {
+  const session = await auth();
+  if (!session?.user || !["SYSTEM_ADMIN", "LAB_ADMIN"].includes(session.user.role)) {
+    throw new Error("Akses ditolak.");
+  }
+
+  const sess = await prisma.session.findUnique({
+    where: { id: payload.sessionId },
+    include: {
+      practicumClass: {
+        include: {
+          studentEnrollments: {
+            where: { status: "ACTIVE" },
+            select: { studentId: true },
+          },
+          practicum: {
+            include: {
+              laboratory: { select: { id: true, adminId: true } },
+              assistantAssignments: { select: { assistantId: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+  if (!sess) {
+    throw new Error("Sesi pertemuan tidak ditemukan.");
+  }
+
+  const practicum = sess.practicumClass.practicum;
+  if (
+    session.user.role === "LAB_ADMIN" &&
+    practicum.laboratory.adminId !== session.user.id
+  ) {
+    throw new Error("Anda hanya dapat mengatur asprak sesi pada laboratorium yang Anda kelola.");
+  }
+
+  const normalizedAssistantId = payload.assistantId?.trim() || null;
+  const validationError = validateSessionAssistantAssignment({
+    allowPerSessionAssistant: practicum.allowPerSessionAssistant,
+    assistantId: normalizedAssistantId,
+    practicumAssistantIds: practicum.assistantAssignments.map((a) => a.assistantId),
+  });
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  await prisma.session.update({
+    where: { id: sess.id },
+    data: { assistantId: normalizedAssistantId },
+  });
+
+  updateTag(`session-${sess.id}`);
+  updateTag(`class-${sess.practicumClassId}`);
+  updateTag(`practicum-${practicum.id}`);
+  revalidateTag(`session-${sess.id}`, "max");
+  revalidateTag(`class-${sess.practicumClassId}`, "max");
+  revalidateTag(`practicum-${practicum.id}`, "max");
+
+  const affectedAssistants = new Set<string>();
+  if (sess.assistantId) affectedAssistants.add(sess.assistantId);
+  if (normalizedAssistantId) affectedAssistants.add(normalizedAssistantId);
+  for (const asprakId of affectedAssistants) {
+    revalidateTag(`assistant-stats-${asprakId}`, "max");
+  }
+  for (const enr of sess.practicumClass.studentEnrollments) {
+    revalidateTag(`student-dashboard-${enr.studentId}`, "max");
+  }
+
+  return { success: true };
 }

@@ -47,7 +47,7 @@ export function SubmissionDrawer({
   const router = useRouter();
   const [reviewStatus, setReviewStatus] = React.useState<"ACCEPTED" | "REVISION_REQUESTED" | "REJECTED">("ACCEPTED");
   const [reviewNotes, setReviewNotes] = React.useState("");
-  const [prevSubmissionId, setPrevSubmissionId] = React.useState<string | null>(null);
+  const [prevSyncKey, setPrevSyncKey] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   // Student new version upload state
@@ -55,8 +55,12 @@ export function SubmissionDrawer({
   const [revisionNotes, setRevisionNotes] = React.useState("");
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
-  if (submission && submission.id !== prevSubmissionId) {
-    setPrevSubmissionId(submission.id);
+  const syncKey = submission
+    ? `${submission.id}|${submission.status}|${submission.reviewNotes || ""}|${submission.reviewedAt ? String(submission.reviewedAt) : ""}`
+    : null;
+
+  if (submission && syncKey !== prevSyncKey) {
+    setPrevSyncKey(syncKey);
     setReviewNotes(submission.reviewNotes || "");
     setFile(null);
     setRevisionNotes("");

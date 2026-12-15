@@ -28,11 +28,7 @@ export async function getPracticums(options?: {
       ...(options?.academicYear && { academicYear: options.academicYear }),
       ...(options?.adminId && { laboratory: { adminId: options.adminId } }),
       ...(options?.assistantId && {
-        classes: {
-          some: {
-            assistantAssignments: { some: { assistantId: options.assistantId } },
-          },
-        },
+        assistantAssignments: { some: { assistantId: options.assistantId } },
       }),
       ...(options?.studentId && {
         OR: [
@@ -54,13 +50,20 @@ export async function getPracticums(options?: {
       laboratory: { select: { id: true, name: true, code: true } },
       classes: {
         include: {
-          _count: { select: { studentEnrollments: true, assistantAssignments: true } },
+          _count: { select: { studentEnrollments: { where: { status: "ACTIVE" } } } },
         },
       },
       gradingComponents: {
         orderBy: { order: "asc" },
       },
-      _count: { select: { assignments: true, classes: true, participants: true } },
+      _count: {
+        select: {
+          assignments: true,
+          classes: true,
+          participants: true,
+          assistantAssignments: true,
+        },
+      },
     },
     orderBy: { code: "asc" },
   });
@@ -75,6 +78,7 @@ export async function getPracticumById(practicumId: string) {
     "practicums",
     `practicum-${practicumId}`,
     `practicum-participants-${practicumId}`,
+    `practicum-assistants-${practicumId}`,
     `grading-schema-${practicumId}`,
     "users-list"
   );
@@ -99,6 +103,21 @@ export async function getPracticumById(practicumId: string) {
         },
         orderBy: { student: { nim: "asc" } },
       },
+      assistantAssignments: {
+        include: {
+          assistant: {
+            select: {
+              id: true,
+              fullName: true,
+              nim: true,
+              email: true,
+              phone: true,
+              role: true,
+            },
+          },
+        },
+        orderBy: { assistant: { fullName: "asc" } },
+      },
       gradingComponents: {
         orderBy: { order: "asc" },
       },
@@ -107,9 +126,20 @@ export async function getPracticumById(practicumId: string) {
       },
       classes: {
         include: {
-          assistantAssignments: {
-            include: {
-              assistant: { select: { id: true, fullName: true, nim: true, email: true } },
+          sessions: {
+            orderBy: { sessionNumber: "asc" },
+            select: {
+              id: true,
+              sessionNumber: true,
+              title: true,
+              date: true,
+              startTime: true,
+              endTime: true,
+              status: true,
+              assistantId: true,
+              assistant: {
+                select: { id: true, fullName: true, nim: true },
+              },
             },
           },
           studentEnrollments: {
@@ -228,13 +258,13 @@ export async function getAvailableStudentsForClass(classId: string) {
   );
 }
 
-export async function getAvailableAssistantsForClass(classId: string) {
+export async function getAvailableAssistantsForPracticum(practicumId: string) {
   "use cache";
   cacheLife("dashboard_stats");
-  cacheTag(`class-assistants-${classId}`, "users-list");
+  cacheTag(`practicum-assistants-${practicumId}`, `practicum-${practicumId}`, "users-list");
 
   const assigned = await prisma.assistantAssignment.findMany({
-    where: { practicumClassId: classId },
+    where: { practicumId },
     select: { assistantId: true },
   });
   const assignedIds = assigned.map((a) => a.assistantId);
@@ -245,7 +275,7 @@ export async function getAvailableAssistantsForClass(classId: string) {
       isActive: true,
       id: { notIn: assignedIds },
     },
-    select: { id: true, fullName: true, nim: true },
+    select: { id: true, fullName: true, nim: true, email: true, role: true },
     orderBy: { fullName: "asc" },
   });
 

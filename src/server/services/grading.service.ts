@@ -4,6 +4,7 @@ import { sanitizeData } from "@/lib/serialize";
 import {
   aggregateSessionScores,
   computeStudentGrade,
+  computeWeeklyAccumulationScore,
   resolveGradeLetter,
   type ComponentCalculationResult,
   type GradeLetterRule,
@@ -15,6 +16,7 @@ import {
 export {
   aggregateSessionScores,
   computeStudentGrade,
+  computeWeeklyAccumulationScore,
   resolveGradeLetter,
   type ComponentCalculationResult,
   type GradeLetterRule,
@@ -35,9 +37,14 @@ export async function calculateStudentGrade(
       student: { select: { id: true, fullName: true, nim: true } },
       practicumClass: {
         include: {
+          sessions: { select: { id: true } },
           practicum: {
             include: {
-              gradingComponents: { orderBy: { order: "asc" } },
+              gradingComponents: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+              sessionGradingComponents: {
+                select: { id: true, weight: true },
+                orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+              },
               gradeLetters: { orderBy: { order: "asc" } },
             },
           },
@@ -47,6 +54,9 @@ export async function calculateStudentGrade(
         include: { session: true },
         orderBy: { session: { sessionNumber: "asc" } },
       },
+      sessionGrades: {
+        select: { sessionId: true, componentId: true, score: true },
+      },
       publishedGrade: true,
     },
   });
@@ -55,6 +65,13 @@ export async function calculateStudentGrade(
     throw new Error("Enrollment mahasiswa tidak ditemukan.");
   }
 
+  const weeklyAccumulationScore = computeWeeklyAccumulationScore({
+    classSessionIds: enrollment.practicumClass.sessions.map((s) => s.id),
+    sessionGradingComponents:
+      enrollment.practicumClass.practicum.sessionGradingComponents,
+    sessionGrades: enrollment.sessionGrades,
+  });
+
   return computeStudentGrade({
     studentEnrollmentId: enrollment.id,
     student: enrollment.student,
@@ -62,6 +79,7 @@ export async function calculateStudentGrade(
     gradingComponents: enrollment.practicumClass.practicum.gradingComponents,
     gradeLetters: enrollment.practicumClass.practicum.gradeLetters,
     grades: enrollment.grades,
+    weeklyAccumulationScore,
     isPublished: !!enrollment.publishedGrade,
   });
 }
@@ -86,20 +104,28 @@ export async function getPracticumGradingMatrix(
     where: { id: practicumId },
     include: {
       laboratory: true,
-      gradingComponents: { orderBy: { order: "asc" } },
+      assistantAssignments: {
+        select: { assistantId: true },
+      },
+      gradingComponents: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+      sessionGradingComponents: {
+        select: { id: true, name: true, weight: true, order: true },
+        orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+      },
       gradeLetters: { orderBy: { order: "asc" } },
       classes: {
         where: classId ? { id: classId } : undefined,
         include: {
-          assistantAssignments: {
-            select: { assistantId: true },
-          },
+          sessions: { select: { id: true } },
           studentEnrollments: {
             where: { status: "ACTIVE" },
             include: {
               student: { select: { id: true, fullName: true, nim: true } },
               grades: {
                 include: { session: { select: { sessionNumber: true } } },
+              },
+              sessionGrades: {
+                select: { sessionId: true, componentId: true, score: true },
               },
               publishedGrade: true,
             },
@@ -112,19 +138,27 @@ export async function getPracticumGradingMatrix(
 
   if (!practicum) return null;
 
-  const studentResults: StudentGradeResult[] = practicum.classes.flatMap((c) =>
-    c.studentEnrollments.map((enr) =>
-      computeStudentGrade({
+  const studentResults: StudentGradeResult[] = practicum.classes.flatMap((c) => {
+    const classSessionIds = c.sessions.map((s) => s.id);
+    return c.studentEnrollments.map((enr) => {
+      const weeklyAccumulationScore = computeWeeklyAccumulationScore({
+        classSessionIds,
+        sessionGradingComponents: practicum.sessionGradingComponents,
+        sessionGrades: enr.sessionGrades,
+      });
+
+      return computeStudentGrade({
         studentEnrollmentId: enr.id,
         student: enr.student,
         className: c.name,
         gradingComponents: practicum.gradingComponents,
         gradeLetters: practicum.gradeLetters,
         grades: enr.grades,
+        weeklyAccumulationScore,
         isPublished: !!enr.publishedGrade,
-      })
-    )
-  );
+      });
+    });
+  });
 
   return sanitizeData({
     practicum,

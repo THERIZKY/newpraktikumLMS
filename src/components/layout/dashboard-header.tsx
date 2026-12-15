@@ -70,6 +70,7 @@ export function DashboardHeader({
   const pathname = usePathname();
   const router = useRouter();
   const [openCommand, setOpenCommand] = React.useState(false);
+  const [notifOpen, setNotifOpen] = React.useState(false);
   const [isDark, setIsDark] = React.useState(true);
 
   // Keyboard shortcut ⌘K / Ctrl+K
@@ -105,7 +106,7 @@ export function DashboardHeader({
       case "practicums":
         return "Katalog Praktikum";
       case "classes":
-        return "Kelas & Shift";
+        return "Kelompok & Jadwal";
       case "sessions":
         return "Sesi Pertemuan";
       case "submissions":
@@ -211,7 +212,7 @@ export function DashboardHeader({
           </Button>
 
           {/* Notifications Popover */}
-          <Popover>
+          <Popover open={notifOpen} onOpenChange={setNotifOpen}>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
@@ -248,6 +249,7 @@ export function DashboardHeader({
                     <Link
                       key={notif.id}
                       href="/notifications"
+                      onClick={() => setNotifOpen(false)}
                       className={`block p-3 hover:bg-muted/40 transition-colors ${
                         !notif.isRead ? "bg-primary/5" : ""
                       }`}
@@ -274,6 +276,7 @@ export function DashboardHeader({
               <div className="p-2 border-t border-border/50 bg-muted/10 text-center">
                 <Link
                   href="/notifications"
+                  onClick={() => setNotifOpen(false)}
                   className="text-xs text-primary hover:underline font-medium"
                 >
                   Lihat Semua Notifikasi

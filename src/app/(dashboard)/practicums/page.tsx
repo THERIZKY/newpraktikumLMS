@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
+import { resolveSessionAssistantLabel } from "@/lib/assistants";
 import { getPracticums } from "@/server/queries/practicum.queries";
 import { getActiveLaboratories } from "@/server/queries/announcement.queries";
 import { getStudentStats } from "@/server/queries/dashboard.queries";
@@ -54,12 +56,15 @@ async function PracticumsContent({
       : undefined;
 
   const session = await auth();
-  const isStudent = session?.user?.role === "STUDENT";
-  const isAssistant = session?.user?.role === "ASSISTANT";
-  const isLabAdmin = session?.user?.role === "LAB_ADMIN";
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const isStudent = session.user.role === "STUDENT";
+  const isAssistant = session.user.role === "ASSISTANT";
+  const isLabAdmin = session.user.role === "LAB_ADMIN";
   const labAdminId = isLabAdmin ? session.user.id : undefined;
   const canCreate = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(
-    session?.user?.role || ""
+    session.user.role || ""
   );
 
   const [practicums, laboratories, studentStats] = await Promise.all([
@@ -71,33 +76,40 @@ async function PracticumsContent({
       studentId: isStudent ? session.user.id : undefined,
     }),
     canCreate ? getActiveLaboratories(labAdminId) : Promise.resolve([]),
-    isStudent && session?.user?.id
+    isStudent && session.user.id
       ? getStudentStats(session.user.id)
       : Promise.resolve(null),
   ]);
 
-  // Flatten upcoming student sessions for Stitch Jadwal Sesi view
+  // Flatten and chronologically sort upcoming student sessions
   const upcomingStudentSessions = studentStats
-    ? studentStats.enrollments.flatMap((enr) =>
-        enr.practicumClass.sessions
-          .filter((s) => s.status === "IN_PROGRESS" || s.status === "SCHEDULED")
-          .slice(0, 3)
-          .map((s) => ({
-            ...s,
-            practicumId: enr.practicumClass.practicumId,
-            classId: enr.practicumClassId,
-            practicumCode: enr.practicumClass.practicum.code,
-            practicumName: enr.practicumClass.practicum.name,
-            className: enr.practicumClass.name,
-            labName: enr.practicumClass.practicum.laboratory.name,
-            room: enr.practicumClass.room || "Ruang Lab Utama",
-            scheduleDay: enr.practicumClass.scheduleDay,
-            assistants:
-              enr.practicumClass.assistantAssignments
-                .map((a) => a.assistant.fullName)
-                .join(", ") || "Tim Asisten Lab",
-          }))
-      )
+    ? studentStats.enrollments
+        .flatMap((enr) =>
+          enr.practicumClass.sessions
+            .filter((s) => s.status === "IN_PROGRESS" || s.status === "SCHEDULED")
+            .slice(0, 3)
+            .map((s) => ({
+              ...s,
+              practicumId: enr.practicumClass.practicumId,
+              classId: enr.practicumClassId,
+              practicumCode: enr.practicumClass.practicum.code,
+              practicumName: enr.practicumClass.practicum.name,
+              className: enr.practicumClass.name,
+              labName: enr.practicumClass.practicum.laboratory.name,
+              room: enr.practicumClass.room || "Ruang Lab Utama",
+              scheduleDay: enr.practicumClass.scheduleDay,
+              assistants: resolveSessionAssistantLabel({
+                allowPerSessionAssistant:
+                  enr.practicumClass.practicum.allowPerSessionAssistant,
+                sessionAssistant: s.assistant,
+                practicumAssistants:
+                  enr.practicumClass.practicum.assistantAssignments.map(
+                    (a) => a.assistant
+                  ),
+              }),
+            }))
+        )
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
     : [];
 
   const nextHeroSession = upcomingStudentSessions[0];
@@ -359,10 +371,14 @@ async function PracticumsContent({
                     {p.description || "Silabus praktikum, implementasi laporan mingguan, dan evaluasi responsi."}
                   </p>
 
-                  <div className="grid grid-cols-3 gap-2 rounded bg-muted/40 p-2.5 text-center font-mono text-xs">
+                  <div className="grid grid-cols-4 gap-2 rounded bg-muted/40 p-2.5 text-center font-mono text-xs">
                     <div>
-                      <span className="text-[10px] text-muted-foreground block uppercase">Kelas</span>
+                      <span className="text-[10px] text-muted-foreground block uppercase">Kelompok</span>
                       <span className="font-semibold text-foreground">{p.classes.length}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block uppercase">Asprak</span>
+                      <span className="font-semibold text-secondary">{p._count.assistantAssignments}</span>
                     </div>
                     <div>
                       <span className="text-[10px] text-muted-foreground block uppercase">Sesi</span>
@@ -435,7 +451,7 @@ export default function PracticumsPage({
             Katalog Mata Praktikum
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Daftar seluruh praktikum, pembagian shift kelas, konfigurasi skema penilaian, & modul materi.
+            Daftar seluruh praktikum, pembagian kelompok &amp; jadwal, konfigurasi skema penilaian, &amp; modul materi.
           </p>
         </div>
       </div>

@@ -158,27 +158,20 @@ async function main() {
       data: [
         {
           practicumId: practicum.id,
-          name: "Laporan Mingguan",
-          weight: 0.35,
-          order: 1,
-          isPerSession: true,
-          aggregationMethod: "AVERAGE",
+          name: "Penilaian Mingguan",
+          weight: 0.5,
+          order: 0,
+          isPerSession: false,
+          aggregationMethod: null,
           maxScore: 100,
-        },
-        {
-          practicumId: practicum.id,
-          name: "Keaktifan & Pre-Test",
-          weight: 0.15,
-          order: 2,
-          isPerSession: true,
-          aggregationMethod: "AVERAGE",
-          maxScore: 100,
+          isSystemLocked: true,
+          systemType: "WEEKLY_ACCUMULATION",
         },
         {
           practicumId: practicum.id,
           name: "Responsi & Proyek Akhir",
           weight: 0.5,
-          order: 3,
+          order: 1,
           isPerSession: false,
           maxScore: 100,
         },
@@ -296,15 +289,15 @@ async function main() {
 
   await prisma.assistantAssignment.upsert({
     where: {
-      assistantId_practicumClassId: {
+      assistantId_practicumId: {
         assistantId: assistant.id,
-        practicumClassId: pClass.id,
+        practicumId: practicum.id,
       },
     },
     update: {},
     create: {
       assistantId: assistant.id,
-      practicumClassId: pClass.id,
+      practicumId: practicum.id,
     },
   });
 

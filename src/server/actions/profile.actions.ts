@@ -34,6 +34,16 @@ export async function updateProfileAction(formData: {
   const updated = await prisma.user.update({
     where: { id: session.user.id },
     data: { fullName, email, phone },
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      nim: true,
+      email: true,
+      phone: true,
+      role: true,
+      isActive: true,
+    },
   });
 
   updateTag(`user-${session.user.id}`);

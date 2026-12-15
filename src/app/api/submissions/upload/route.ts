@@ -3,6 +3,7 @@ import { revalidateTag } from "next/cache";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getSupabaseAdmin, SUBMISSION_BUCKET } from "@/lib/supabase";
+import { isValidUuid } from "@/lib/utils";
 
 export const maxDuration = 60;
 
@@ -32,8 +33,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Berkas kosong atau tidak ditemukan." }, { status: 400 });
     }
 
-    if (!assignmentId) {
-      return NextResponse.json({ error: "ID Tugas wajib diisi." }, { status: 400 });
+    if (!assignmentId || !isValidUuid(assignmentId)) {
+      return NextResponse.json({ error: "ID Tugas tidak valid." }, { status: 400 });
+    }
+    if (customEnrollmentId && !isValidUuid(customEnrollmentId)) {
+      return NextResponse.json({ error: "ID Enrollment tidak valid." }, { status: 400 });
     }
 
     // 1 MB limit (1024 * 1024 bytes)
@@ -48,7 +52,15 @@ export async function POST(request: NextRequest) {
     // Fetch assignment & practicum
     const assignment = await prisma.assignment.findUnique({
       where: { id: assignmentId },
-      include: { practicum: true },
+      include: {
+        practicum: {
+          include: {
+            laboratory: { select: { adminId: true } },
+            assistantAssignments: { select: { assistantId: true } },
+          },
+        },
+        session: { select: { practicumClassId: true } },
+      },
     });
 
     if (!assignment) {
@@ -66,12 +78,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Always verify enrollment ownership & practicum match
+    // Always verify enrollment ownership, practicum match, and session class match if session-scoped
     const enrollment = await prisma.studentEnrollment.findFirst({
       where: {
         ...(customEnrollmentId ? { id: customEnrollmentId } : {}),
         studentId: session.user.id,
         practicumClass: { practicumId: assignment.practicumId },
+        ...(assignment.session?.practicumClassId
+          ? { practicumClassId: assignment.session.practicumClassId }
+          : {}),
         status: "ACTIVE",
       },
     });
@@ -165,13 +180,20 @@ export async function POST(request: NextRequest) {
       return { submissionId: sub.id, version: ver };
     });
 
-    revalidateTag("submissions", "max");
-    revalidateTag(`submissions-student-${session.user.id}`, "max");
-    revalidateTag(`submissions-practicum-${assignment.practicumId}`, "max");
-    revalidateTag(`submission-${submissionId}`, "max");
-    revalidateTag(`submissions-assignment-${assignmentId}`, "max");
-    revalidateTag(`student-dashboard-${session.user.id}`, "max");
-    revalidateTag(`practicum-${assignment.practicumId}`, "max");
+    const immediate = { expire: 0 };
+    revalidateTag("submissions", immediate);
+    revalidateTag(`submissions-student-${session.user.id}`, immediate);
+    revalidateTag(`submissions-practicum-${assignment.practicumId}`, immediate);
+    revalidateTag(`submission-${submissionId}`, immediate);
+    revalidateTag(`submissions-assignment-${assignmentId}`, immediate);
+    revalidateTag(`student-dashboard-${session.user.id}`, immediate);
+    revalidateTag(`practicum-${assignment.practicumId}`, immediate);
+    if (assignment.practicum.laboratory.adminId) {
+      revalidateTag(`lab-admin-stats-${assignment.practicum.laboratory.adminId}`, "max");
+    }
+    for (const aa of assignment.practicum.assistantAssignments) {
+      revalidateTag(`assistant-stats-${aa.assistantId}`, "max");
+    }
 
     return NextResponse.json({
       success: true,
@@ -182,7 +204,7 @@ export async function POST(request: NextRequest) {
   } catch (error: unknown) {
     console.error("Upload handler error:", error);
     return NextResponse.json(
-      { error: (error as Error).message || "Terjadi kesalahan internal saat mengunggah berkas." },
+      { error: "Terjadi kesalahan internal saat mengunggah berkas." },
       { status: 500 }
     );
   }

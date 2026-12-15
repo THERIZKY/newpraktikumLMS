@@ -68,7 +68,7 @@ const ROLE_SECTIONS: {
     role: "STUDENT",
     label: "Praktikan / Mahasiswa",
     shortLabel: "Praktikan",
-    description: "Peserta praktikum aktif per shift kelas laboratorium.",
+    description: "Peserta praktikum aktif per kelompok laboratorium.",
     allowBatchImport: true,
     icon: GraduationCap,
     badgeVariant: "present",

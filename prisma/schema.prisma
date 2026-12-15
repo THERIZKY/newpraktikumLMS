@@ -58,6 +58,10 @@ enum AggregationMethod {
     LATEST
 }
 
+enum GradingComponentSystemType {
+    WEEKLY_ACCUMULATION
+}
+
 enum LatePenaltyUnit {
     PER_HOUR
     PER_DAY
@@ -108,10 +112,12 @@ model User {
     addedParticipants      PracticumParticipant[] @relation("ParticipantAdder")
     studentEnrollments     StudentEnrollment[]   @relation("StudentUser")
     assistantAssignments   AssistantAssignment[] @relation("AssistantUser")
+    sessionAssistances     Session[]             @relation("SessionAssistant")
     uploadedMaterials      SessionMaterial[]     @relation("MaterialUploader")
     reviewedSubmissions    Submission[]          @relation("SubmissionReviewer")
     uploadedVersions       SubmissionVersion[]   @relation("VersionUploader")
     gradedGrades           Grade[]               @relation("GradeGrader")
+    gradedSessionGrades    SessionGrade[]        @relation("SessionGradeGrader")
     recordedAttendances    Attendance[]          @relation("AttendanceRecorder")
     publishedGrades        PublishedGrade[]      @relation("GradePublisher")
     publishedAnnouncements Announcement[]        @relation("AnnouncementPublisher")
@@ -179,19 +185,22 @@ model Practicum {
     code          String   @db.VarChar(50)
     description   String?  @db.Text
     academicYear  String   @map("academic_year") @db.VarChar(20)
-    semester      Semester
-    totalSessions Int      @default(10) @map("total_sessions")
-    isActive      Boolean  @default(true) @map("is_active")
-    createdAt     DateTime @default(now()) @map("created_at")
-    updatedAt     DateTime @updatedAt @map("updated_at")
+    semester                 Semester
+    totalSessions            Int      @default(10) @map("total_sessions")
+    allowPerSessionAssistant Boolean  @default(false) @map("allow_per_session_assistant")
+    isActive                 Boolean  @default(true) @map("is_active")
+    createdAt                DateTime @default(now()) @map("created_at")
+    updatedAt                DateTime @updatedAt @map("updated_at")
 
-    laboratory        Laboratory             @relation(fields: [laboratoryId], references: [id], onDelete: Cascade)
-    participants      PracticumParticipant[]
-    classes           PracticumClass[]
-    gradingComponents GradingComponent[]
-    gradeLetters      GradeLetterMapping[]
-    assignments       Assignment[]
-    announcements     Announcement[]
+    laboratory           Laboratory             @relation(fields: [laboratoryId], references: [id], onDelete: Cascade)
+    participants         PracticumParticipant[]
+    assistantAssignments AssistantAssignment[]
+    classes              PracticumClass[]
+    gradingComponents        GradingComponent[]
+    sessionGradingComponents SessionGradingComponent[]
+    gradeLetters             GradeLetterMapping[]
+    assignments          Assignment[]
+    announcements        Announcement[]
 
     @@unique([laboratoryId, code, academicYear, semester])
     @@map("practicums")
@@ -209,10 +218,9 @@ model PracticumClass {
     createdAt    DateTime @default(now()) @map("created_at")
     updatedAt    DateTime @updatedAt @map("updated_at")
 
-    practicum            Practicum             @relation(fields: [practicumId], references: [id], onDelete: Cascade)
-    sessions             Session[]
-    studentEnrollments   StudentEnrollment[]
-    assistantAssignments AssistantAssignment[]
+    practicum          Practicum           @relation(fields: [practicumId], references: [id], onDelete: Cascade)
+    sessions           Session[]
+    studentEnrollments StudentEnrollment[]
 
     @@map("practicum_classes")
 }
@@ -220,6 +228,7 @@ model PracticumClass {
 model Session {
     id               String        @id @default(uuid()) @db.Uuid
     practicumClassId String        @map("practicum_class_id") @db.Uuid
+    assistantId      String?       @map("assistant_id") @db.Uuid
     sessionNumber    Int           @map("session_number")
     title            String        @db.VarChar(255)
     description      String?       @db.Text
@@ -231,10 +240,12 @@ model Session {
     updatedAt        DateTime      @updatedAt @map("updated_at")
 
     practicumClass PracticumClass    @relation(fields: [practicumClassId], references: [id], onDelete: Cascade)
+    assistant      User?             @relation("SessionAssistant", fields: [assistantId], references: [id], onDelete: SetNull)
     materials      SessionMaterial[]
     assignments    Assignment[]
     attendances    Attendance[]
     grades         Grade[]
+    sessionGrades  SessionGrade[]
 
     @@unique([practicumClassId, sessionNumber])
     @@map("sessions")
@@ -259,21 +270,59 @@ model SessionMaterial {
 }
 
 model GradingComponent {
-    id                String             @id @default(uuid()) @db.Uuid
-    practicumId       String             @map("practicum_id") @db.Uuid
-    name              String             @db.VarChar(100)
-    weight            Decimal            @db.Decimal(5, 4)
-    order             Int                @default(1)
-    isPerSession      Boolean            @default(false) @map("is_per_session")
-    aggregationMethod AggregationMethod? @map("aggregation_method")
-    maxScore          Decimal            @default(100) @map("max_score") @db.Decimal(6, 2)
-    createdAt         DateTime           @default(now()) @map("created_at")
-    updatedAt         DateTime           @updatedAt @map("updated_at")
+    id                String                      @id @default(uuid()) @db.Uuid
+    practicumId       String                      @map("practicum_id") @db.Uuid
+    name              String                      @db.VarChar(100)
+    weight            Decimal                     @db.Decimal(5, 4)
+    order             Int                         @default(1)
+    isPerSession      Boolean                     @default(false) @map("is_per_session")
+    aggregationMethod AggregationMethod?          @map("aggregation_method")
+    maxScore          Decimal                     @default(100) @map("max_score") @db.Decimal(6, 2)
+    isSystemLocked    Boolean                     @default(false) @map("is_system_locked")
+    systemType        GradingComponentSystemType? @map("system_type")
+    createdAt         DateTime                    @default(now()) @map("created_at")
+    updatedAt         DateTime                    @updatedAt @map("updated_at")
 
     practicum Practicum @relation(fields: [practicumId], references: [id], onDelete: Cascade)
     grades    Grade[]
 
+    @@index([practicumId, systemType])
     @@map("grading_components")
+}
+
+model SessionGradingComponent {
+    id          String   @id @default(uuid()) @db.Uuid
+    practicumId String   @map("practicum_id") @db.Uuid
+    name        String   @db.VarChar(100)
+    weight      Decimal  @db.Decimal(5, 2)
+    order       Int      @default(1)
+    createdAt   DateTime @default(now()) @map("created_at")
+    updatedAt   DateTime @updatedAt @map("updated_at")
+
+    practicum     Practicum      @relation(fields: [practicumId], references: [id], onDelete: Cascade)
+    sessionGrades SessionGrade[]
+
+    @@map("session_grading_components")
+}
+
+model SessionGrade {
+    id                  String   @id @default(uuid()) @db.Uuid
+    sessionId           String   @map("session_id") @db.Uuid
+    studentEnrollmentId String   @map("student_enrollment_id") @db.Uuid
+    componentId         String   @map("component_id") @db.Uuid
+    score               Decimal  @db.Decimal(5, 2)
+    gradedById          String   @map("graded_by_id") @db.Uuid
+    createdAt           DateTime @default(now()) @map("created_at")
+    updatedAt           DateTime @updatedAt @map("updated_at")
+
+    session           Session                 @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+    studentEnrollment StudentEnrollment       @relation(fields: [studentEnrollmentId], references: [id], onDelete: Cascade)
+    component         SessionGradingComponent @relation(fields: [componentId], references: [id], onDelete: Cascade)
+    grader            User                    @relation("SessionGradeGrader", fields: [gradedById], references: [id])
+
+    @@unique([sessionId, studentEnrollmentId, componentId])
+    @@index([studentEnrollmentId])
+    @@map("session_grades")
 }
 
 model GradeLetterMapping {
@@ -304,6 +353,7 @@ model StudentEnrollment {
     student        User            @relation("StudentUser", fields: [studentId], references: [id], onDelete: Cascade)
     practicumClass PracticumClass  @relation(fields: [practicumClassId], references: [id], onDelete: Cascade)
     grades         Grade[]
+    sessionGrades  SessionGrade[]
     attendances    Attendance[]
     submissions    Submission[]
     publishedGrade PublishedGrade?
@@ -328,17 +378,17 @@ model PracticumParticipant {
 }
 
 model AssistantAssignment {
-    id               String   @id @default(uuid()) @db.Uuid
-    assistantId      String   @map("assistant_id") @db.Uuid
-    practicumClassId String   @map("practicum_class_id") @db.Uuid
-    assignedAt       DateTime @default(now()) @map("assigned_at")
-    createdAt        DateTime @default(now()) @map("created_at")
-    updatedAt        DateTime @updatedAt @map("updated_at")
+    id          String   @id @default(uuid()) @db.Uuid
+    assistantId String   @map("assistant_id") @db.Uuid
+    practicumId String   @map("practicum_id") @db.Uuid
+    assignedAt  DateTime @default(now()) @map("assigned_at")
+    createdAt   DateTime @default(now()) @map("created_at")
+    updatedAt   DateTime @updatedAt @map("updated_at")
 
-    assistant      User           @relation("AssistantUser", fields: [assistantId], references: [id], onDelete: Cascade)
-    practicumClass PracticumClass @relation(fields: [practicumClassId], references: [id], onDelete: Cascade)
+    assistant User      @relation("AssistantUser", fields: [assistantId], references: [id], onDelete: Cascade)
+    practicum Practicum @relation(fields: [practicumId], references: [id], onDelete: Cascade)
 
-    @@unique([assistantId, practicumClassId])
+    @@unique([assistantId, practicumId])
     @@map("assistant_assignments")
 }
 

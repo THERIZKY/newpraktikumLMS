@@ -1,9 +1,14 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getStudentEnrollmentGrades, getPracticumsGradesOverview } from "@/server/queries/grade.queries";
-import { computeStudentGrade } from "@/lib/grading";
+import {
+  computeStudentGrade,
+  computeWeeklyAccumulationScore,
+  isWeeklySystemComponent,
+} from "@/lib/grading";
 import { formatWeightPercent } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -26,12 +31,13 @@ function GradesSkeleton() {
 async function GradesContent() {
   await connection();
   const session = await auth();
-  const isStudent = session?.user?.role === "STUDENT";
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const isStudent = session.user.role === "STUDENT";
 
   if (isStudent) {
-    const enrollments = session?.user?.id
-      ? await getStudentEnrollmentGrades(session.user.id)
-      : [];
+    const enrollments = await getStudentEnrollmentGrades(session.user.id);
 
     const publishedList = enrollments
       .map((e) => e.publishedGrade)
@@ -55,15 +61,20 @@ async function GradesContent() {
         : "Perlu Peningkatan";
 
     let totalAtt = 0;
-    let presentAtt = 0;
+    let presentCount = 0;
+    let lateCount = 0;
     enrollments.forEach((e) => {
       e.attendances.forEach((a) => {
         totalAtt++;
-        if (a.status === "PRESENT" || a.status === "LATE") presentAtt++;
+        if (a.status === "PRESENT") presentCount++;
+        else if (a.status === "LATE") lateCount++;
       });
     });
+    const presentAtt = presentCount + lateCount;
     const attRate =
-      totalAtt > 0 ? ((presentAtt / totalAtt) * 100).toFixed(1) : "100.0";
+      totalAtt > 0
+        ? (((presentCount + lateCount * 0.5) / totalAtt) * 100).toFixed(1)
+        : "100.0";
 
     return (
       <div className="space-y-6">
@@ -180,7 +191,13 @@ async function GradesContent() {
             const practicum = enr.practicumClass.practicum;
             const grade = enr.publishedGrade;
             const components = practicum.gradingComponents;
-            const hasRecordedGrades = enr.grades.length > 0;
+            const weeklyAccumulationScore = computeWeeklyAccumulationScore({
+              classSessionIds: enr.practicumClass.sessions.map((s) => s.id),
+              sessionGradingComponents: practicum.sessionGradingComponents,
+              sessionGrades: enr.sessionGrades,
+            });
+            const hasRecordedGrades =
+              enr.grades.length > 0 || enr.sessionGrades.length > 0;
             const progressive = hasRecordedGrades
               ? computeStudentGrade({
                   studentEnrollmentId: enr.id,
@@ -193,6 +210,7 @@ async function GradesContent() {
                   gradingComponents: components,
                   gradeLetters: practicum.gradeLetters,
                   grades: enr.grades,
+                  weeklyAccumulationScore,
                   isPublished: Boolean(grade),
                 })
               : null;
@@ -255,14 +273,18 @@ async function GradesContent() {
                 {components.length > 0 && (
                   <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {components.map((comp) => {
+                      const isWeekly = isWeeklySystemComponent(comp);
                       const compGrades = enr.grades.filter(
                         (sg) => sg.gradingComponentId === comp.id
                       );
                       const compResult = progressive?.components.find(
                         (c) => c.componentId === comp.id
                       );
-                      const hasCompScore = compGrades.length > 0 && compResult;
-                      const rawScore = hasCompScore ? compResult.rawScore : null;
+                      const hasCompScore = isWeekly
+                        ? enr.sessionGrades.length > 0 && Boolean(compResult)
+                        : compGrades.length > 0 && Boolean(compResult);
+                      const rawScore =
+                        hasCompScore && compResult ? compResult.rawScore : null;
                       const maxScore = Number(comp.maxScore || 100);
                       const pct =
                         rawScore !== null
@@ -287,7 +309,11 @@ async function GradesContent() {
                               {rawScore !== null ? rawScore.toFixed(2) : "-"}
                             </div>
                             <p className="text-[11px] font-mono text-muted-foreground mt-0.5">
-                              {rawScore === null
+                              {isWeekly
+                                ? rawScore === null
+                                  ? "Belum ada penilaian pertemuan"
+                                  : "Akumulasi Otomatis Penilaian Mingguan"
+                                : rawScore === null
                                 ? "Belum dinilai asisten"
                                 : comp.isPerSession
                                 ? `Agregasi Sesi (${comp.aggregationMethod || "AVERAGE"})`
@@ -324,7 +350,7 @@ async function GradesContent() {
                   <TableHead>Kode</TableHead>
                   <TableHead>Mata Praktikum</TableHead>
                   <TableHead>Laboratorium</TableHead>
-                  <TableHead>Kelas</TableHead>
+                  <TableHead>Kelompok</TableHead>
                   <TableHead className="text-right">Skor Akhir</TableHead>
                   <TableHead className="text-center">Huruf Mutu</TableHead>
                   <TableHead className="text-right">Bobot (IP)</TableHead>
@@ -424,7 +450,7 @@ async function GradesContent() {
 
             <CardContent className="space-y-2 pt-0 text-xs">
               <div className="flex items-center justify-between rounded bg-muted/40 p-2.5 font-mono text-[11px]">
-                <span>{p.classes.length} Kelas Shift</span>
+                <span>{p.classes.length} Kelompok</span>
                 <span>•</span>
                 <span>{totalStudents} Praktikan</span>
                 <span>•</span>

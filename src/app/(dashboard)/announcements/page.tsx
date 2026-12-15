@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getAnnouncements, getActiveLaboratories } from "@/server/queries/announcement.queries";
@@ -26,15 +27,26 @@ function AnnouncementsSkeleton() {
 async function AnnouncementsContent() {
   await connection();
   const session = await auth();
-  const isLabAdmin = session?.user?.role === "LAB_ADMIN";
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const isSystemAdmin = session.user.role === "SYSTEM_ADMIN";
+  const isLabAdmin = session.user.role === "LAB_ADMIN";
+  const isAssistant = session.user.role === "ASSISTANT";
   const canPublish = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
-    session?.user?.role || ""
+    session.user.role
   );
 
   const [announcements, laboratories] = await Promise.all([
     getAnnouncements(),
     canPublish
-      ? getActiveLaboratories(isLabAdmin ? session.user.id : undefined)
+      ? getActiveLaboratories(
+          isLabAdmin
+            ? { adminId: session.user.id }
+            : isAssistant
+            ? { assistantId: session.user.id }
+            : undefined
+        )
       : [],
   ]);
 
@@ -58,7 +70,12 @@ async function AnnouncementsContent() {
         <span className="text-xs text-muted-foreground font-mono">
           {announcements.length} Siaran Aktif
         </span>
-        {canPublish && <CreateAnnouncementDialog laboratories={laboratories} />}
+        {canPublish && (
+          <CreateAnnouncementDialog
+            laboratories={laboratories}
+            allowGlobal={isSystemAdmin}
+          />
+        )}
       </div>
 
       {announcements.length === 0 ? (

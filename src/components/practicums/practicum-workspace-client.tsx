@@ -29,8 +29,13 @@ import {
   type AvailableSystemStudent,
   type PracticumParticipantRow,
 } from "@/components/practicums/practicum-participants-panel";
+import {
+  PracticumAssistantsPanel,
+  type AvailableAssistantCandidate,
+  type PracticumAssistantItem,
+} from "@/components/practicums/practicum-assistants-panel";
 import { formatDateTime, formatWeightPercent } from "@/lib/utils";
-import type { AggregationMethod } from "@prisma/client";
+import type { AggregationMethod, GradingComponentSystemType } from "@prisma/client";
 import {
   Users,
   CalendarDays,
@@ -46,6 +51,7 @@ import {
 
 export type PracticumSectionKey =
   | "participants"
+  | "assistants"
   | "classes"
   | "assignments"
   | "rubric"
@@ -58,9 +64,12 @@ interface ClassItem {
   scheduleTime: string;
   room: string | null;
   maxStudents: number;
-  assistantAssignments: {
+  sessions: {
     id: string;
-    assistant: { id: string; fullName: string; nim: string | null; email: string | null };
+    sessionNumber: number;
+    title: string;
+    assistantId: string | null;
+    assistant: { id: string; fullName: string; nim: string | null } | null;
   }[];
   _count: { studentEnrollments: number; sessions: number };
 }
@@ -73,6 +82,8 @@ interface GradingComponentItem {
   isPerSession: boolean;
   aggregationMethod: AggregationMethod | null;
   maxScore: number;
+  isSystemLocked?: boolean;
+  systemType?: GradingComponentSystemType | null;
 }
 
 interface GradeLetterItem {
@@ -97,12 +108,16 @@ export function PracticumWorkspaceClient({
   practicumId,
   practicumName,
   practicumCode,
+  allowPerSessionAssistant,
   initialSection,
   canManage,
   canCreateAssignment,
   isSystemAdmin,
+  isStudent = false,
   participants,
   availableSystemStudents,
+  assistants,
+  availableAssistants,
   classes,
   gradingComponents,
   gradeLetters,
@@ -112,12 +127,16 @@ export function PracticumWorkspaceClient({
   practicumId: string;
   practicumName: string;
   practicumCode: string;
+  allowPerSessionAssistant: boolean;
   initialSection: PracticumSectionKey;
   canManage: boolean;
   canCreateAssignment: boolean;
   isSystemAdmin: boolean;
+  isStudent?: boolean;
   participants: PracticumParticipantRow[];
   availableSystemStudents: AvailableSystemStudent[];
+  assistants: PracticumAssistantItem[];
+  availableAssistants: AvailableAssistantCandidate[];
   classes: ClassItem[];
   gradingComponents: GradingComponentItem[];
   gradeLetters: GradeLetterItem[];
@@ -126,6 +145,13 @@ export function PracticumWorkspaceClient({
 }) {
   const [activeSection, setActiveSection] =
     React.useState<PracticumSectionKey>(initialSection);
+  const [prevInitialSection, setPrevInitialSection] =
+    React.useState<PracticumSectionKey>(initialSection);
+
+  if (initialSection !== prevInitialSection) {
+    setPrevInitialSection(initialSection);
+    setActiveSection(initialSection);
+  }
 
   const unassignedCount = participants.filter((p) => !p.assignedClassId).length;
 
@@ -148,17 +174,28 @@ export function PracticumWorkspaceClient({
       icon: Users,
     },
     {
-      key: "classes",
+      key: "assistants",
       step: "02",
-      title: "Kelas & Jadwal Shift",
-      subtitle: "Bagi peserta ke shift, asisten & sesi",
-      badgeText: `${classes.length} Kelas`,
+      title: "Asisten Praktikum",
+      subtitle: allowPerSessionAssistant
+        ? "Tim asprak & rotasi per pertemuan"
+        : "Tim asprak pengampu praktikum",
+      badgeText: `${assistants.length} Asprak`,
+      badgeVariant: assistants.length === 0 && canManage ? "late" : "neonCyan",
+      icon: ShieldCheck,
+    },
+    {
+      key: "classes",
+      step: "03",
+      title: "Kelompok & Jadwal",
+      subtitle: "Bagi peserta ke kelompok, jadwal & sesi",
+      badgeText: `${classes.length} Kelompok`,
       badgeVariant: "neonCyan",
       icon: CalendarDays,
     },
     {
       key: "assignments",
-      step: "03",
+      step: "04",
       title: "Tugas & Laporan",
       subtitle: "Instruksi laporan, deadline & pengumpulan",
       badgeText: `${assignments.length} Tugas`,
@@ -167,7 +204,7 @@ export function PracticumWorkspaceClient({
     },
     {
       key: "rubric",
-      step: "04",
+      step: "05",
       title: "Komponen Nilai",
       subtitle: "Bobot penilaian & metode agregasi",
       badgeText: `${totalWeight}%`,
@@ -176,7 +213,7 @@ export function PracticumWorkspaceClient({
     },
     {
       key: "letters",
-      step: "05",
+      step: "06",
       title: "Standar Nilai Huruf",
       subtitle: "Rentang skor akhir ke A s.d. E",
       badgeText: `${gradeLetters.length} Grade`,
@@ -207,13 +244,24 @@ export function PracticumWorkspaceClient({
             <span className="text-muted-foreground">→</span>
             <button
               type="button"
-              onClick={() => setActiveSection("classes")}
+              onClick={() => setActiveSection("assistants")}
               className="inline-flex items-center gap-1.5 hover:text-primary transition-colors cursor-pointer"
             >
               <span className="h-4 w-4 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] font-bold flex items-center justify-center">
                 2
               </span>
-              <span className="font-medium text-foreground">Buka Kelas Shift & Enroll Peserta</span>
+              <span className="font-medium text-foreground">Tugaskan Asprak</span>
+            </button>
+            <span className="text-muted-foreground">→</span>
+            <button
+              type="button"
+              onClick={() => setActiveSection("classes")}
+              className="inline-flex items-center gap-1.5 hover:text-primary transition-colors cursor-pointer"
+            >
+              <span className="h-4 w-4 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] font-bold flex items-center justify-center">
+                3
+              </span>
+              <span className="font-medium text-foreground">Buka Kelompok &amp; Enroll Peserta</span>
             </button>
             <span className="text-muted-foreground">→</span>
             <button
@@ -222,21 +270,21 @@ export function PracticumWorkspaceClient({
               className="inline-flex items-center gap-1.5 hover:text-primary transition-colors cursor-pointer"
             >
               <span className="h-4 w-4 rounded-full bg-muted text-foreground font-mono text-[10px] font-bold flex items-center justify-center">
-                3
+                4
               </span>
-              <span className="font-medium text-foreground">Kelola Sesi, Tugas & Publikasi Nilai</span>
+              <span className="font-medium text-foreground">Kelola Sesi, Tugas &amp; Nilai</span>
             </button>
           </div>
           {unassignedCount > 0 && (
             <Badge variant="late" className="font-mono text-[10px]">
-              {unassignedCount} peserta belum masuk kelas shift
+              {unassignedCount} peserta belum masuk kelompok
             </Badge>
           )}
         </div>
       )}
 
-      {/* 5 Self-Explanatory Section Selector Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      {/* 6 Self-Explanatory Section Selector Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         {sections.map((sec) => {
           const Icon = sec.icon;
           const isActive = activeSection === sec.key;
@@ -293,7 +341,7 @@ export function PracticumWorkspaceClient({
               Daftar Peserta Praktikum ({participants.length} Mahasiswa)
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Mahasiswa yang terdaftar sebagai peserta resmi {practicumName} dan siap ditempatkan ke kelas shift.
+              Mahasiswa yang terdaftar sebagai peserta resmi {practicumName} dan siap ditempatkan ke kelompok &amp; jadwal.
             </p>
           </div>
 
@@ -309,16 +357,29 @@ export function PracticumWorkspaceClient({
         </div>
       )}
 
-      {/* SECTION 2: KELAS & JADWAL SHIFT */}
+      {/* SECTION 2: ASISTEN PRAKTIKUM */}
+      {activeSection === "assistants" && (
+        <PracticumAssistantsPanel
+          practicumId={practicumId}
+          practicumCode={practicumCode}
+          assistants={assistants}
+          availableAssistants={availableAssistants}
+          allowPerSessionAssistant={allowPerSessionAssistant}
+          classes={classes}
+          canManage={canManage}
+        />
+      )}
+
+      {/* SECTION 3: KELOMPOK & JADWAL */}
       {activeSection === "classes" && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-foreground">
-                Daftar Kelas & Jadwal Shift Praktikum
+                Daftar Kelompok &amp; Jadwal Praktikum
               </h2>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Buka sebuah kelas untuk memasukkan peserta praktikum ke shift tersebut, menugaskan asisten, serta mengelola modul & presensi tiap pertemuan.
+                Buka sebuah kelompok untuk memasukkan peserta praktikum ke jadwal tersebut serta mengelola modul &amp; presensi tiap pertemuan.
               </p>
             </div>
             {canManage && <CreateClassDialog practicumId={practicumId} />}
@@ -329,7 +390,7 @@ export function PracticumWorkspaceClient({
               <div className="flex items-center gap-2 text-amber-400">
                 <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>
-                  Ada <strong>{unassignedCount} peserta praktikum</strong> yang belum memiliki kelas shift. Klik tombol <strong>Kelola Kelas & Enroll Peserta</strong> pada kartu shift di bawah.
+                  Ada <strong>{unassignedCount} peserta praktikum</strong> yang belum memiliki kelompok. Klik tombol <strong>Kelola Kelompok, Enroll &amp; Sesi</strong> pada kartu di bawah.
                 </span>
               </div>
               <button
@@ -347,11 +408,11 @@ export function PracticumWorkspaceClient({
               <div className="col-span-full py-14 text-center text-muted-foreground border border-dashed rounded-xl bg-card/50">
                 <CalendarDays className="mx-auto h-8 w-8 mb-2 opacity-40 text-primary" />
                 <p className="text-sm font-semibold text-foreground">
-                  Belum ada kelas / shift dibuka untuk praktikum ini.
+                  Belum ada kelompok &amp; jadwal dibuka untuk praktikum ini.
                 </p>
                 {canManage && (
                   <p className="text-xs mt-1">
-                    Klik tombol <strong>Buka Kelas / Shift Baru</strong> di kanan atas untuk membuat jadwal shift dan sesi otomatis.
+                    Klik tombol <strong>Buka Kelompok &amp; Jadwal Baru</strong> di kanan atas untuk membuat jadwal kelompok dan sesi otomatis.
                   </p>
                 )}
               </div>
@@ -406,29 +467,19 @@ export function PracticumWorkspaceClient({
                         </div>
                       </div>
 
-                      {/* Assistants */}
-                      <div className="rounded-lg bg-muted/30 p-2.5 text-xs border border-border/40">
-                        <span className="text-[10px] text-muted-foreground uppercase font-mono flex items-center gap-1 mb-1">
-                          <ShieldCheck className="h-3 w-3 text-secondary" />
-                          Asisten Pengampu Kelas
-                        </span>
-                        {cls.assistantAssignments.length === 0 ? (
-                          <span className="text-amber-400 text-[11px]">
-                            Belum ada asisten ditugaskan
+                      {/* Per-session assistant indicator (only when rotation mode enabled) */}
+                      {allowPerSessionAssistant && (
+                        <div className="rounded-lg bg-muted/30 p-2.5 text-xs border border-border/40 flex items-center justify-between">
+                          <span className="text-[10px] text-muted-foreground uppercase font-mono flex items-center gap-1">
+                            <ShieldCheck className="h-3 w-3 text-secondary" />
+                            Rotasi Asprak Sesi
                           </span>
-                        ) : (
-                          <div className="space-y-0.5">
-                            {cls.assistantAssignments.map((a) => (
-                              <div
-                                key={a.id}
-                                className="font-medium text-foreground truncate"
-                              >
-                                {a.assistant.fullName}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
+                          <Badge variant="outline" className="text-[10px] font-mono">
+                            {cls.sessions.filter((s) => Boolean(s.assistantId)).length} /{" "}
+                            {cls._count.sessions} Sesi
+                          </Badge>
+                        </div>
+                      )}
                     </CardContent>
 
                     <CardFooter className="pt-3 border-t border-border/50">
@@ -439,7 +490,7 @@ export function PracticumWorkspaceClient({
                         className="w-full text-xs justify-between"
                       >
                         <Link href={`/practicums/${practicumId}/classes/${cls.id}`}>
-                          <span>Kelola Kelas, Enroll & Sesi</span>
+                          <span>Kelola Kelompok, Enroll &amp; Sesi</span>
                           <ArrowRight className="h-3.5 w-3.5" />
                         </Link>
                       </Button>
@@ -466,9 +517,15 @@ export function PracticumWorkspaceClient({
             </div>
             <div className="flex items-center gap-2">
               <Button asChild size="sm" variant="outline" className="text-xs">
-                <Link href={`/practicums/${practicumId}/submissions`}>
+                <Link
+                  href={
+                    isStudent
+                      ? `/submissions?practicumId=${practicumId}`
+                      : `/practicums/${practicumId}/submissions`
+                  }
+                >
                   <FileCheck2 className="h-3.5 w-3.5 mr-1 text-secondary" />
-                  Buka Antrean Pengumpulan
+                  {isStudent ? "Halaman Pengumpulan Saya" : "Buka Antrean Pengumpulan"}
                 </Link>
               </Button>
               {canCreateAssignment && (
@@ -521,8 +578,14 @@ export function PracticumWorkspaceClient({
                         </TableCell>
                         <TableCell className="text-right">
                           <Button asChild size="sm" variant="outline" className="text-xs h-7">
-                            <Link href={`/practicums/${practicumId}/submissions`}>
-                              Periksa Pengumpulan
+                            <Link
+                              href={
+                                isStudent
+                                  ? `/submissions?practicumId=${practicumId}`
+                                  : `/practicums/${practicumId}/submissions`
+                              }
+                            >
+                              {isStudent ? "Kumpulkan Tugas" : "Periksa Pengumpulan"}
                             </Link>
                           </Button>
                         </TableCell>
@@ -598,35 +661,55 @@ export function PracticumWorkspaceClient({
                       </TableCell>
                     </TableRow>
                   ) : (
-                    gradingComponents.map((gc) => (
-                      <TableRow key={gc.id}>
-                        <TableCell className="font-mono text-xs">{gc.order}</TableCell>
-                        <TableCell className="font-semibold text-xs text-foreground">
-                          {gc.name}
-                        </TableCell>
-                        <TableCell className="font-mono font-bold text-primary">
-                          {formatWeightPercent(gc.weight)}%
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={gc.isPerSession ? "neonCyan" : "outline"}
-                            className="text-[10px]"
-                          >
-                            {gc.isPerSession ? "Dinilai Tiap Sesi" : "Nilai Tunggal Akhir"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          {gc.aggregationMethod ? (
-                            <Badge variant="outline" className="text-[10px] font-mono">
-                              {gc.aggregationMethod}
+                    gradingComponents.map((gc) => {
+                      const isWeeklySystem = Boolean(
+                        gc.isSystemLocked || gc.systemType === "WEEKLY_ACCUMULATION"
+                      );
+                      return (
+                        <TableRow key={gc.id}>
+                          <TableCell className="font-mono text-xs">{gc.order}</TableCell>
+                          <TableCell className="font-semibold text-xs text-foreground">
+                            <div className="flex items-center gap-2">
+                              <span>{gc.name}</span>
+                              {isWeeklySystem && (
+                                <Badge variant="neonCyan" className="text-[10px] font-mono">
+                                  Sistem • Otomatis
+                                </Badge>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="font-mono font-bold text-primary">
+                            {formatWeightPercent(gc.weight)}%
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={isWeeklySystem || gc.isPerSession ? "neonCyan" : "outline"}
+                              className="text-[10px]"
+                            >
+                              {isWeeklySystem
+                                ? "Akumulasi Mingguan"
+                                : gc.isPerSession
+                                ? "Dinilai Tiap Sesi"
+                                : "Nilai Tunggal Akhir"}
                             </Badge>
-                          ) : (
-                            "-"
-                          )}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{gc.maxScore}</TableCell>
-                      </TableRow>
-                    ))
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">
+                            {isWeeklySystem ? (
+                              <Badge variant="outline" className="text-[10px] font-mono">
+                                AVG SESI
+                              </Badge>
+                            ) : gc.aggregationMethod ? (
+                              <Badge variant="outline" className="text-[10px] font-mono">
+                                {gc.aggregationMethod}
+                              </Badge>
+                            ) : (
+                              "-"
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">{gc.maxScore}</TableCell>
+                        </TableRow>
+                      );
+                    })
                   )}
                 </TableBody>
               </Table>

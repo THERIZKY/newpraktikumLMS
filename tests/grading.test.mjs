@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   aggregateSessionScores,
+  computeSessionTotalScore,
   computeStudentGrade,
+  computeWeeklyAccumulationScore,
   resolveGradeLetter,
+  validateSessionGradingComponentsPayload,
 } from "../src/lib/grading.ts";
 import { formatWeightPercent } from "../src/lib/utils.ts";
 
@@ -90,4 +93,136 @@ test("formatWeightPercent avoids IEEE-754 float noise", () => {
   assert.equal(formatWeightPercent(0.14), 14);
   assert.equal(formatWeightPercent(0.35), 35);
   assert.equal(formatWeightPercent(0.125), 12.5);
+});
+
+test("computeSessionTotalScore calculates weighted session total and treats missing scores as 0", () => {
+  const comps = [
+    { id: "sc-1", weight: 30 },
+    { id: "sc-2", weight: 50 },
+    { id: "sc-3", weight: 20 },
+  ];
+
+  // 80*0.3 + 90*0.5 + 0*0.2 = 24 + 45 = 69
+  assert.equal(
+    computeSessionTotalScore(comps, { "sc-1": 80, "sc-2": 90 }),
+    69
+  );
+  // Clamps out-of-range values to [0, 100]
+  assert.equal(
+    computeSessionTotalScore(comps, { "sc-1": 120, "sc-2": -10, "sc-3": 50 }),
+    40
+  );
+  assert.equal(computeSessionTotalScore([], { "sc-1": 100 }), 0);
+});
+
+test("computeWeeklyAccumulationScore averages across ALL class sessions including unscored ones", () => {
+  const sessionComponents = [
+    { id: "pre", weight: 40 },
+    { id: "lab", weight: 60 },
+  ];
+
+  // Zero sessions -> 0.00
+  assert.equal(
+    computeWeeklyAccumulationScore({
+      classSessionIds: [],
+      sessionGradingComponents: sessionComponents,
+      sessionGrades: [],
+    }),
+    0
+  );
+
+  // 3 total sessions in class:
+  // s1: 80*0.4 + 90*0.6 = 32 + 54 = 86
+  // s2: 100*0.4 + 0*0.6 = 40
+  // s3: unscored (student absent) = 0
+  // stray session s-other: ignored
+  // AVG = (86 + 40 + 0) / 3 = 42.00
+  assert.equal(
+    computeWeeklyAccumulationScore({
+      classSessionIds: ["s1", "s2", "s3"],
+      sessionGradingComponents: sessionComponents,
+      sessionGrades: [
+        { sessionId: "s1", componentId: "pre", score: 80 },
+        { sessionId: "s1", componentId: "lab", score: 90 },
+        { sessionId: "s2", componentId: "pre", score: 100 },
+        { sessionId: "s-other", componentId: "pre", score: 100 },
+        { sessionId: "s-other", componentId: "lab", score: 100 },
+      ],
+    }),
+    42
+  );
+});
+
+test("computeStudentGrade uses weeklyAccumulationScore for locked weekly component and ignores manual grades", () => {
+  const result = computeStudentGrade({
+    studentEnrollmentId: "enr-2",
+    student: { id: "stu-2", fullName: "Devi", nim: "21120120140002" },
+    className: "kl1",
+    gradingComponents: [
+      {
+        id: "weekly",
+        name: "Penilaian Mingguan",
+        weight: 0.6,
+        isPerSession: false,
+        aggregationMethod: null,
+        maxScore: 100,
+        isSystemLocked: true,
+        systemType: "WEEKLY_ACCUMULATION",
+      },
+      {
+        id: "uas",
+        name: "Responsi Akhir",
+        weight: 0.4,
+        isPerSession: false,
+        aggregationMethod: null,
+        maxScore: 100,
+      },
+    ],
+    gradeLetters: STANDARD_LETTERS,
+    // Even if a stray manual grade exists for "weekly", it must be ignored
+    grades: [
+      { gradingComponentId: "weekly", score: 10 },
+      { gradingComponentId: "uas", score: 80 },
+    ],
+    weeklyAccumulationScore: 90,
+    isPublished: false,
+  });
+
+  // 90 * 0.6 + 80 * 0.4 = 54 + 32 = 86 -> A
+  assert.equal(result.components[0].rawScore, 90);
+  assert.equal(result.components[0].isSystemLocked, true);
+  assert.equal(result.components[1].rawScore, 80);
+  assert.equal(result.finalScore, 86);
+  assert.equal(result.letterGrade, "A");
+});
+
+test("validateSessionGradingComponentsPayload enforces exact 100% total and valid bounds", () => {
+  const valid = validateSessionGradingComponentsPayload([
+    { name: "Pre-Test", weight: 25 },
+    { name: "Praktik Lab", weight: 50 },
+    { name: "Laporan Sementara", weight: 25 },
+  ]);
+  assert.ok(!("error" in valid));
+  assert.equal(valid.normalized.length, 3);
+
+  const empty = validateSessionGradingComponentsPayload([]);
+  assert.ok(!("error" in empty));
+  assert.equal(empty.normalized.length, 0);
+
+  const not100 = validateSessionGradingComponentsPayload([
+    { name: "Pre-Test", weight: 30 },
+    { name: "Praktik", weight: 50 },
+  ]);
+  assert.ok("error" in not100);
+
+  const zeroWeight = validateSessionGradingComponentsPayload([
+    { name: "Pre-Test", weight: 0 },
+    { name: "Praktik", weight: 100 },
+  ]);
+  assert.ok("error" in zeroWeight);
+
+  const blankName = validateSessionGradingComponentsPayload([
+    { name: "   ", weight: 100 },
+  ]);
+  assert.ok("error" in blankName);
 });

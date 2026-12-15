@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft } from "lucide-react";
+import { isValidUuid } from "@/lib/utils";
 
 function PracticumSubmissionsSkeleton() {
   return (
@@ -30,6 +31,9 @@ async function PracticumSubmissionsContent({
 }) {
   await connection();
   const { practicumId } = await params;
+  if (!isValidUuid(practicumId)) {
+    notFound();
+  }
   const practicum = await getPracticumById(practicumId);
 
   if (!practicum) {
@@ -37,17 +41,18 @@ async function PracticumSubmissionsContent({
   }
 
   const session = await auth();
-  const userRole = session?.user?.role;
-  const userId = session?.user?.id;
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const userRole = session.user.role;
+  const userId = session.user.id;
 
   if (userRole === "LAB_ADMIN" && practicum.laboratory.adminId !== userId) {
     redirect("/practicums");
   }
   if (
     userRole === "ASSISTANT" &&
-    !practicum.classes.some((c) =>
-      c.assistantAssignments.some((a) => a.assistant.id === userId)
-    )
+    !practicum.assistantAssignments.some((a) => a.assistant.id === userId)
   ) {
     redirect("/practicums");
   }

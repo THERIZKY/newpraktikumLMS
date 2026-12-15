@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   ArrowRight,
 } from "lucide-react";
+import { isValidUuid } from "@/lib/utils";
 
 function LaboratoryDetailSkeleton() {
   return (
@@ -34,20 +35,29 @@ async function LaboratoryDetailContent({
 }) {
   await connection();
   const { labId } = await params;
+  if (!isValidUuid(labId)) {
+    notFound();
+  }
+  const session = await auth();
+  if (!session?.user) {
+    redirect("/login");
+  }
+  if (!["SYSTEM_ADMIN", "LAB_ADMIN"].includes(session.user.role)) {
+    redirect("/dashboard");
+  }
   const lab = await getLaboratoryById(labId);
 
   if (!lab) {
     notFound();
   }
 
-  const session = await auth();
-  const isSystemAdmin = session?.user?.role === "SYSTEM_ADMIN";
-  if (session?.user?.role === "LAB_ADMIN" && lab.adminId !== session.user.id) {
+  const isSystemAdmin = session.user.role === "SYSTEM_ADMIN";
+  if (session.user.role === "LAB_ADMIN" && lab.adminId !== session.user.id) {
     redirect("/laboratories");
   }
   const canManage =
     isSystemAdmin ||
-    (session?.user?.role === "LAB_ADMIN" && lab.adminId === session.user.id);
+    (session.user.role === "LAB_ADMIN" && lab.adminId === session.user.id);
 
   let potentialAdmins: { id: string; fullName: string; role: string }[] = [];
   if (isSystemAdmin) {
@@ -130,7 +140,7 @@ async function LaboratoryDetailContent({
                 <TableHead>Nama Praktikum</TableHead>
                 <TableHead>Tahun / Semester</TableHead>
                 <TableHead>Total Sesi</TableHead>
-                <TableHead>Kelas Shift</TableHead>
+                <TableHead>Kelompok &amp; Jadwal</TableHead>
                 <TableHead>Aksi</TableHead>
               </TableRow>
             </TableHeader>
@@ -158,7 +168,7 @@ async function LaboratoryDetailContent({
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline" className="text-[11px] font-mono">
-                        {p.classes.length} Kelas
+                        {p.classes.length} Kelompok
                       </Badge>
                     </TableCell>
                     <TableCell>

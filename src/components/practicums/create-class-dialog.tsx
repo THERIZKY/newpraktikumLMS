@@ -44,8 +44,8 @@ export function CreateClassDialog({
         autoGenerateSessions,
       });
 
-      toast.success("Kelas Berhasil Dibuka", {
-        description: `Kelas ${name} telah dibuat beserta sesi pertemuannya.`,
+      toast.success("Kelompok & Jadwal Berhasil Dibuka", {
+        description: `Kelompok ${name} telah dibuat beserta sesi pertemuannya.`,
       });
       setOpen(false);
       setName("");
@@ -62,7 +62,7 @@ export function CreateClassDialog({
       <DialogTrigger asChild>
         <Button size="sm" className="text-xs">
           <Plus className="h-3.5 w-3.5 mr-1" />
-          Buka Kelas / Shift Baru
+          Buka Kelompok &amp; Jadwal Baru
         </Button>
       </DialogTrigger>
       <DialogContent>
@@ -70,19 +70,19 @@ export function CreateClassDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="h-4 w-4 text-primary" />
-              Buka Kelas Praktikum Baru
+              Buka Kelompok &amp; Jadwal Baru
             </DialogTitle>
             <DialogDescription>
-              Tentukan nama shift, jadwal hari/jam, ruang lab, dan batas kuota mahasiswa.
+              Tentukan nama kelompok, jadwal hari/jam, ruang lab, dan batas kuota mahasiswa.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4 text-xs">
             <div className="space-y-1.5">
-              <Label htmlFor="class-name">Nama Kelas / Shift</Label>
+              <Label htmlFor="class-name">Nama Kelompok / Jadwal</Label>
               <Input
                 id="class-name"
-                placeholder="Contoh: Shift A - Senin Pagi"
+                placeholder="Contoh: Kelompok 1 - Senin Pagi"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -135,7 +135,7 @@ export function CreateClassDialog({
                 <Input
                   id="max-students"
                   type="number"
-                  min="5"
+                  min="1"
                   max="100"
                   value={maxStudents}
                   onChange={(e) => setMaxStudents(Number(e.target.value))}
@@ -180,7 +180,7 @@ export function CreateClassDialog({
                   Membuka...
                 </>
               ) : (
-                "Buka Kelas"
+                "Buka Kelompok"
               )}
             </Button>
           </DialogFooter>

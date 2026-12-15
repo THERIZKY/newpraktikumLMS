@@ -92,6 +92,7 @@ export function StudentNavbar({
   const pathname = usePathname();
   const router = useRouter();
   const [openCommand, setOpenCommand] = React.useState(false);
+  const [notifOpen, setNotifOpen] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [isDark, setIsDark] = React.useState(true);
 
@@ -119,6 +120,16 @@ export function StudentNavbar({
     setOpenCommand(false);
     setMobileMenuOpen(false);
     router.push(path);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut({ redirect: false });
+    } finally {
+      // Full reload clears client router cache and role-specific layout state on logout
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    }
   };
 
   return (
@@ -199,7 +210,7 @@ export function StudentNavbar({
           </Button>
 
           {/* Notifications Popover */}
-          <Popover>
+          <Popover open={notifOpen} onOpenChange={setNotifOpen}>
             <PopoverTrigger asChild>
               <Button
                 variant="ghost"
@@ -235,6 +246,7 @@ export function StudentNavbar({
                     <Link
                       key={notif.id}
                       href="/notifications"
+                      onClick={() => setNotifOpen(false)}
                       className={`block p-3 hover:bg-muted/40 transition-colors ${
                         !notif.isRead ? "bg-primary/5" : ""
                       }`}
@@ -260,6 +272,7 @@ export function StudentNavbar({
               <div className="p-2 border-t border-border/50 bg-muted/10 text-center">
                 <Link
                   href="/notifications"
+                  onClick={() => setNotifOpen(false)}
                   className="text-xs text-secondary hover:underline font-medium"
                 >
                   Lihat Semua Notifikasi
@@ -288,7 +301,7 @@ export function StudentNavbar({
             <Button
               variant="ghost"
               size="iconSm"
-              onClick={() => signOut({ callbackUrl: "/login" })}
+              onClick={handleLogout}
               title="Keluar / Logout"
               className="text-muted-foreground hover:text-destructive"
             >
@@ -365,7 +378,7 @@ export function StudentNavbar({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => signOut({ callbackUrl: "/login" })}
+                  onClick={handleLogout}
                   className="w-full text-xs text-destructive hover:text-destructive"
                 >
                   <LogOut className="h-3.5 w-3.5 mr-1.5" />

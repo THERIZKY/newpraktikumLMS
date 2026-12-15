@@ -68,16 +68,19 @@ export async function getSystemAdminStats() {
 export async function getLabAdminStats(userId: string) {
   "use cache: private";
   cacheLife("dashboard_stats");
-  cacheTag(`lab-admin-stats-${userId}`, `user-${userId}`);
+  cacheTag(`lab-admin-stats-${userId}`, `user-${userId}`, "submissions", "announcements");
 
   const managedLabs = await prisma.laboratory.findMany({
     where: { adminId: userId },
     include: {
       practicums: {
         include: {
+          _count: { select: { assistantAssignments: true } },
           classes: {
             include: {
-              _count: { select: { studentEnrollments: true, assistantAssignments: true } },
+              _count: {
+                select: { studentEnrollments: { where: { status: "ACTIVE" } } },
+              },
             },
           },
         },
@@ -127,53 +130,93 @@ export async function getLabAdminStats(userId: string) {
 export async function getAssistantStats(assistantId: string) {
   "use cache: private";
   cacheLife("dashboard_stats");
-  cacheTag(`assistant-stats-${assistantId}`, `user-${assistantId}`);
+  cacheTag(`assistant-stats-${assistantId}`, `user-${assistantId}`, "submissions");
 
   const assignments = await prisma.assistantAssignment.findMany({
-    where: { assistantId },
+    where: { assistantId, practicum: { isActive: true } },
     include: {
-      practicumClass: {
+      practicum: {
         include: {
-          practicum: true,
-          sessions: {
-            where: { status: { in: ["SCHEDULED", "IN_PROGRESS"] } },
-            orderBy: { sessionNumber: "asc" },
-            take: 3,
+          laboratory: { select: { id: true, name: true, code: true } },
+          classes: {
+            where: { isActive: true },
+            include: {
+              practicum: { select: { id: true, name: true, code: true, allowPerSessionAssistant: true } },
+              sessions: {
+                where: { status: { in: ["SCHEDULED", "IN_PROGRESS"] } },
+                orderBy: { sessionNumber: "asc" },
+                take: 3,
+              },
+              _count: { select: { studentEnrollments: { where: { status: "ACTIVE" } } } },
+            },
+            orderBy: { name: "asc" },
           },
-          _count: { select: { studentEnrollments: true } },
         },
       },
     },
+    orderBy: { practicum: { code: "asc" } },
   });
 
-  const classIds = assignments.map((a) => a.practicumClassId);
+  const practicumIds = assignments.map((a) => a.practicumId);
+  const assignedPracticums = assignments.map((a) => a.practicum);
+  const assignedClasses = assignments.flatMap((a) => a.practicum.classes);
 
-  const pendingSubmissions = await prisma.submission.findMany({
-    where: {
-      studentEnrollment: { practicumClassId: { in: classIds } },
-      status: { in: ["SUBMITTED", "LATE", "UNDER_REVIEW"] },
-    },
-    take: 6,
-    include: {
-      assignment: true,
-      studentEnrollment: {
-        include: {
-          student: { select: { fullName: true, nim: true } },
-        },
-      },
-    },
-    orderBy: { submittedAt: "asc" },
-  });
+  const pendingWhere = {
+    assignment: { practicumId: { in: practicumIds } },
+    status: { in: ["SUBMITTED", "LATE", "UNDER_REVIEW"] as ("SUBMITTED" | "LATE" | "UNDER_REVIEW")[] },
+  };
+
+  const [pendingSubmissions, pendingSubmissionsCount, assignedSessions] = await Promise.all([
+    practicumIds.length > 0
+      ? prisma.submission.findMany({
+          where: pendingWhere,
+          take: 6,
+          include: {
+            assignment: true,
+            studentEnrollment: {
+              include: {
+                student: { select: { fullName: true, nim: true } },
+              },
+            },
+          },
+          orderBy: { submittedAt: "asc" },
+        })
+      : Promise.resolve([]),
+    practicumIds.length > 0 ? prisma.submission.count({ where: pendingWhere }) : Promise.resolve(0),
+    practicumIds.length > 0
+      ? prisma.session.findMany({
+          where: {
+            assistantId,
+            practicumClass: {
+              practicumId: { in: practicumIds },
+              practicum: { allowPerSessionAssistant: true, isActive: true },
+            },
+          },
+          include: {
+            practicumClass: {
+              include: {
+                practicum: { select: { id: true, name: true, code: true } },
+              },
+            },
+          },
+          orderBy: [{ date: "asc" }, { sessionNumber: "asc" }],
+          take: 12,
+        })
+      : Promise.resolve([]),
+  ]);
 
   let totalStudents = 0;
-  assignments.forEach((a) => {
-    totalStudents += a.practicumClass._count.studentEnrollments;
+  assignedClasses.forEach((cls) => {
+    totalStudents += cls._count.studentEnrollments;
   });
 
   return sanitizeData({
-    assignedClasses: assignments.map((a) => a.practicumClass),
+    assignedPracticums,
+    assignedClasses,
+    assignedSessions,
     totalStudents,
     pendingSubmissions,
+    pendingSubmissionsCount,
   });
 }
 
@@ -197,16 +240,20 @@ export async function getStudentStats(studentId: string) {
                   admin: { select: { fullName: true } },
                 },
               },
-            },
-          },
-          assistantAssignments: {
-            include: {
-              assistant: { select: { fullName: true } },
+              assistantAssignments: {
+                include: {
+                  assistant: { select: { id: true, fullName: true } },
+                },
+                orderBy: { assistant: { fullName: "asc" } },
+              },
             },
           },
           sessions: {
             orderBy: { sessionNumber: "asc" },
-            include: { materials: true },
+            include: {
+              materials: true,
+              assistant: { select: { id: true, fullName: true } },
+            },
           },
         },
       },
@@ -226,11 +273,16 @@ export async function getStudentStats(studentId: string) {
     new Set(enrollments.map((e) => e.practicumClass.practicum.laboratoryId))
   );
 
+  const enrolledClassIds = enrollments.map((e) => e.practicumClassId);
   const [upcomingAssignments, recentAnnouncements] = await Promise.all([
     prisma.assignment.findMany({
       where: {
         practicumId: { in: practicumIds },
         deadline: { gte: new Date() },
+        OR: [
+          { sessionId: null },
+          { session: { practicumClassId: { in: enrolledClassIds } } },
+        ],
       },
       orderBy: { deadline: "asc" },
       take: 5,

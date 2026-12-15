@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getLaboratories, getPotentialLabAdmins } from "@/server/queries/laboratory.queries";
@@ -30,8 +31,14 @@ function LaboratoriesSkeleton() {
 async function LaboratoriesContent() {
   await connection();
   const session = await auth();
-  const isSystemAdmin = session?.user?.role === "SYSTEM_ADMIN";
-  const isLabAdmin = session?.user?.role === "LAB_ADMIN";
+  if (!session?.user) {
+    redirect("/login");
+  }
+  if (!["SYSTEM_ADMIN", "LAB_ADMIN"].includes(session.user.role)) {
+    redirect("/dashboard");
+  }
+  const isSystemAdmin = session.user.role === "SYSTEM_ADMIN";
+  const isLabAdmin = session.user.role === "LAB_ADMIN";
   const labs = await getLaboratories(isLabAdmin ? session.user.id : undefined);
 
   let potentialAdmins: { id: string; fullName: string; role: string }[] = [];

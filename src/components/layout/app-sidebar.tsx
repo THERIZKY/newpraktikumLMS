@@ -146,6 +146,16 @@ export function AppSidebar({ user }: AppSidebarProps) {
     },
   ];
 
+  const handleLogout = async () => {
+    try {
+      await signOut({ redirect: false });
+    } finally {
+      // Full reload clears client router cache and role-specific layout state on logout
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
+    }
+  };
+
   return (
     <Sidebar>
       <SidebarHeader>
@@ -250,7 +260,7 @@ export function AppSidebar({ user }: AppSidebarProps) {
 
           <button
             type="button"
-            onClick={() => signOut({ callbackUrl: "/login" })}
+            onClick={handleLogout}
             title="Keluar / Logout"
             className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive cursor-pointer transition-colors"
           >

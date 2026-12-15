@@ -187,12 +187,20 @@ export async function deleteLaboratoryAction(labId: string) {
   });
 
   updateTag("labs");
+  updateTag(`lab-${labId}`);
+  updateTag("practicums");
+  updateTag("grades-overview");
+  updateTag("announcements");
+  updateTag("submissions");
   updateTag("system-stats");
   updateTag("audit-logs");
   if (deleted.adminId) {
     revalidateTag(`lab-admin-stats-${deleted.adminId}`, "max");
   }
   revalidateTag("labs", "max");
+  revalidateTag("practicums", "max");
+  revalidateTag("announcements", "max");
+  revalidateTag("submissions", "max");
   revalidateTag("audit-logs", "max");
 
   return { success: true };

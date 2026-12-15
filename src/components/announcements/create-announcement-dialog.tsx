@@ -13,15 +13,19 @@ import { AnnouncementPriority } from "@prisma/client";
 
 export function CreateAnnouncementDialog({
   laboratories,
+  allowGlobal = false,
 }: {
   laboratories?: { id: string; name: string; code: string }[];
+  allowGlobal?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [title, setTitle] = React.useState("");
   const [content, setContent] = React.useState("");
   const [priority, setPriority] = React.useState<AnnouncementPriority>("NORMAL");
-  const [laboratoryId, setLaboratoryId] = React.useState("");
+  const [laboratoryId, setLaboratoryId] = React.useState(
+    !allowGlobal && laboratories && laboratories.length > 0 ? laboratories[0].id : ""
+  );
   const [isPinned, setIsPinned] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
 
@@ -29,6 +33,10 @@ export function CreateAnnouncementDialog({
     e.preventDefault();
     if (!title || !content) {
       toast.error("Judul dan isi pengumuman wajib diisi");
+      return;
+    }
+    if (!allowGlobal && !laboratoryId) {
+      toast.error("Pilih laboratorium tujuan pengumuman terlebih dahulu");
       return;
     }
 
@@ -111,9 +119,14 @@ export function CreateAnnouncementDialog({
                     id="ann-lab"
                     value={laboratoryId}
                     onChange={(e) => setLaboratoryId(e.target.value)}
+                    required={!allowGlobal}
                     className="w-full rounded border border-border bg-background px-3 py-2 text-xs"
                   >
-                    <option value="">Semua Laboratorium (Global)</option>
+                    {allowGlobal ? (
+                      <option value="">Semua Laboratorium (Global)</option>
+                    ) : (
+                      <option value="">Pilih Laboratorium...</option>
+                    )}
                     {laboratories.map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.code} — {l.name}

@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { getClassWithDetails } from "@/server/queries/session.queries";
-import { getAvailableStudentsForClass, getAvailableAssistantsForClass } from "@/server/queries/practicum.queries";
+import { getAvailableStudentsForClass } from "@/server/queries/practicum.queries";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,9 +12,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EnrollStudentDialog } from "@/components/classes/enroll-student-dialog";
-import { AssignAssistantDialog } from "@/components/classes/assign-assistant-dialog";
 import { RemoveClassStudentButton } from "@/components/classes/remove-class-student-button";
-import { ClassAssistantActions } from "@/components/classes/class-assistant-actions";
+import { ViewAssistantsDialog } from "@/components/classes/view-assistants-dialog";
+import { SessionAssistantSelect } from "@/components/practicums/session-assistant-select";
+import { EditSessionScheduleDialog } from "@/components/sessions/edit-session-schedule-dialog";
 import {
   CalendarDays,
   Users,
@@ -22,7 +23,7 @@ import {
   ArrowRight,
   ShieldCheck,
 } from "lucide-react";
-import { formatDate } from "@/lib/utils";
+import { formatDate, isValidUuid } from "@/lib/utils";
 
 function ClassWorkspaceSkeleton() {
   return (
@@ -45,6 +46,9 @@ async function ClassWorkspaceContent({
 }) {
   await connection();
   const { practicumId, classId } = await params;
+  if (!isValidUuid(practicumId) || !isValidUuid(classId)) {
+    notFound();
+  }
   const pClass = await getClassWithDetails(classId);
 
   if (!pClass || pClass.practicumId !== practicumId) {
@@ -52,15 +56,18 @@ async function ClassWorkspaceContent({
   }
 
   const session = await auth();
-  const userRole = session?.user?.role;
-  const userId = session?.user?.id;
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const userRole = session.user.role;
+  const userId = session.user.id;
 
   if (userRole === "LAB_ADMIN" && pClass.practicum.laboratory.adminId !== userId) {
     redirect("/practicums");
   }
   if (
     userRole === "ASSISTANT" &&
-    !pClass.assistantAssignments.some((a) => a.assistant.id === userId)
+    !pClass.practicum.assistantAssignments.some((a) => a.assistant.id === userId)
   ) {
     redirect("/practicums");
   }
@@ -72,9 +79,20 @@ async function ClassWorkspaceContent({
   }
 
   const canManage = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(userRole || "");
+  const isStaff = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(userRole || "");
 
   const availableStudents = canManage ? await getAvailableStudentsForClass(classId) : [];
-  const availableAssistants = canManage ? await getAvailableAssistantsForClass(classId) : [];
+  const practicumAssistantOptions = pClass.practicum.assistantAssignments.map((a) => ({
+    id: a.assistant.id,
+    fullName: a.assistant.fullName,
+    nim: a.assistant.nim,
+  }));
+  const modalAssistants = pClass.practicum.assistantAssignments.map((a) => ({
+    id: a.assistant.id,
+    fullName: a.assistant.fullName,
+    nim: a.assistant.nim,
+    ...(isStaff ? { email: a.assistant.email, phone: a.assistant.phone } : {}),
+  }));
 
   return (
     <div className="space-y-6">
@@ -109,10 +127,18 @@ async function ClassWorkspaceContent({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="font-mono text-xs px-3 py-1.5">
               Kapasitas: {pClass.studentEnrollments.length} / {pClass.maxStudents} Praktikan
             </Badge>
+            <ViewAssistantsDialog
+              practicumId={practicumId}
+              practicumCode={pClass.practicum.code}
+              practicumName={pClass.practicum.name}
+              assistants={modalAssistants}
+              canManage={canManage}
+              allowPerSessionAssistant={pClass.practicum.allowPerSessionAssistant}
+            />
           </div>
         </div>
       </div>
@@ -123,14 +149,12 @@ async function ClassWorkspaceContent({
             <CalendarDays className="h-3.5 w-3.5" />
             Jadwal Sesi Pertemuan ({pClass.sessions.length})
           </TabsTrigger>
-          <TabsTrigger value="students" className="text-xs flex items-center gap-1.5">
-            <Users className="h-3.5 w-3.5" />
-            Praktikan Terdaftar ({pClass.studentEnrollments.length})
-          </TabsTrigger>
-          <TabsTrigger value="assistants" className="text-xs flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Asisten Kelas ({pClass.assistantAssignments.length})
-          </TabsTrigger>
+          {isStaff && (
+            <TabsTrigger value="students" className="text-xs flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5" />
+              Praktikan Terdaftar ({pClass.studentEnrollments.length})
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="sessions" className="space-y-4">
@@ -154,22 +178,38 @@ async function ClassWorkspaceContent({
                   className="flex flex-col justify-between hover:border-primary/50 transition-colors"
                 >
                   <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <Badge variant="outline" className="font-mono text-xs font-semibold text-primary">
                         Sesi {sess.sessionNumber}
                       </Badge>
-                      <Badge
-                        variant={
-                          sess.status === "COMPLETED"
-                            ? "present"
-                            : sess.status === "IN_PROGRESS"
-                            ? "neonCyan"
-                            : "secondary"
-                        }
-                        className="text-[10px]"
-                      >
-                        {sess.status}
-                      </Badge>
+                      <div className="flex items-center gap-1">
+                        <Badge
+                          variant={
+                            sess.status === "COMPLETED"
+                              ? "present"
+                              : sess.status === "IN_PROGRESS"
+                              ? "neonCyan"
+                              : "secondary"
+                          }
+                          className="text-[10px]"
+                        >
+                          {sess.status}
+                        </Badge>
+                        {isStaff && (
+                          <EditSessionScheduleDialog
+                            compact
+                            session={{
+                              id: sess.id,
+                              sessionNumber: sess.sessionNumber,
+                              title: sess.title,
+                              date: sess.date,
+                              startTime: sess.startTime,
+                              endTime: sess.endTime,
+                              status: sess.status,
+                            }}
+                          />
+                        )}
+                      </div>
                     </div>
                     <CardTitle className="text-sm font-bold text-foreground mt-2">
                       {sess.title}
@@ -185,6 +225,27 @@ async function ClassWorkspaceContent({
                       <span>•</span>
                       <span>{sess.assignments.length} Tugas Sesi</span>
                     </div>
+                    {pClass.practicum.allowPerSessionAssistant && (
+                      <div className="rounded bg-surface-low border border-border/60 p-2 space-y-1">
+                        <span className="text-[10px] font-mono uppercase text-muted-foreground flex items-center gap-1">
+                          <ShieldCheck className="h-3 w-3 text-secondary" />
+                          Asprak Pertemuan
+                        </span>
+                        {canManage ? (
+                          <SessionAssistantSelect
+                            sessionId={sess.id}
+                            currentAssistantId={sess.assistantId}
+                            assistants={practicumAssistantOptions}
+                            compact
+                            className="w-full"
+                          />
+                        ) : (
+                          <div className="text-xs font-medium text-foreground truncate">
+                            {sess.assistant?.fullName || "Belum ditentukan"}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </CardContent>
 
                   <CardFooter className="pt-3 border-t border-border/50">
@@ -203,10 +264,11 @@ async function ClassWorkspaceContent({
           </div>
         </TabsContent>
 
+        {isStaff && (
         <TabsContent value="students" className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Daftar Praktikan di Kelas Shift Ini</h3>
+              <h3 className="text-sm font-semibold text-foreground">Daftar Praktikan di Kelompok Ini</h3>
               <p className="text-xs text-muted-foreground">
                 Kapasitas terisi: {pClass.studentEnrollments.length} dari {pClass.maxStudents} kursi (diambil dari daftar Peserta Praktikum {pClass.practicum.code}).
               </p>
@@ -240,7 +302,7 @@ async function ClassWorkspaceContent({
                   {pClass.studentEnrollments.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={canManage ? 6 : 5} className="text-center py-8 text-muted-foreground">
-                        Belum ada praktikan ditempatkan di kelas shift ini.
+                        Belum ada praktikan ditempatkan di kelompok ini.
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -278,61 +340,7 @@ async function ClassWorkspaceContent({
             </CardContent>
           </Card>
         </TabsContent>
-
-        <TabsContent value="assistants" className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">Asisten Pengampu Kelas</h3>
-              <p className="text-xs text-muted-foreground">Asisten bertugas memimpin praktikum, mencatat kehadiran, dan menilai tugas.</p>
-            </div>
-            {canManage && (
-              <AssignAssistantDialog
-                practicumClassId={pClass.id}
-                assistants={availableAssistants}
-              />
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {pClass.assistantAssignments.length === 0 ? (
-              <div className="col-span-full py-8 text-center text-muted-foreground border border-dashed rounded-lg">
-                <ShieldCheck className="mx-auto h-7 w-7 mb-2 opacity-40 text-primary" />
-                <p className="text-xs font-medium">Belum ada asisten ditugaskan untuk kelas ini.</p>
-              </div>
-            ) : (
-              pClass.assistantAssignments.map((a) => (
-                <Card key={a.id} className="p-4 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-9 w-9 shrink-0 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs">
-                      {a.assistant.fullName.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-xs text-foreground truncate">
-                        {a.assistant.fullName}
-                      </div>
-                      <div className="text-[11px] text-muted-foreground font-mono truncate">
-                        {a.assistant.nim || a.assistant.email}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Badge variant="outline" className="text-[10px] font-mono">
-                      Asprak
-                    </Badge>
-                    {canManage && (
-                      <ClassAssistantActions
-                        practicumClassId={pClass.id}
-                        assistantId={a.assistant.id}
-                        assistantName={a.assistant.fullName}
-                        availableAssistants={availableAssistants}
-                      />
-                    )}
-                  </div>
-                </Card>
-              ))
-            )}
-          </div>
-        </TabsContent>
+        )}
       </Tabs>
     </div>
   );
@@ -347,7 +355,7 @@ export default function ClassWorkspacePage({
     <div className="space-y-6">
       <div className="border-b border-border/60 pb-3">
         <Badge variant="outline" className="text-[10px] font-mono">
-          WORKSPACE KELAS & JADWAL SESI
+          WORKSPACE KELOMPOK &amp; JADWAL SESI
         </Badge>
       </div>
 

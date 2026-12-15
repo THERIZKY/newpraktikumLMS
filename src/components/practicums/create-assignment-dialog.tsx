@@ -19,6 +19,15 @@ import { toast } from "sonner";
 import { Plus, FileCheck2, Loader2 } from "lucide-react";
 import { AssignmentType } from "@prisma/client";
 
+function getDefaultLocalDeadline(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 7);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
+}
+
 export function CreateAssignmentDialog({
   practicumId,
 }: {
@@ -29,13 +38,16 @@ export function CreateAssignmentDialog({
   const [title, setTitle] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [type, setType] = React.useState<AssignmentType>("LAB_REPORT");
-  const [deadline, setDeadline] = React.useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 7);
-    return d.toISOString().slice(0, 16);
-  });
+  const [deadline, setDeadline] = React.useState("");
   const [latePenalty, setLatePenalty] = React.useState(10);
   const [isLoading, setIsLoading] = React.useState(false);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen && !deadline) {
+      setDeadline(getDefaultLocalDeadline());
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,7 +82,7 @@ export function CreateAssignmentDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button size="sm" className="text-xs">
           <Plus className="h-3.5 w-3.5 mr-1" />
@@ -173,7 +185,7 @@ export function CreateAssignmentDialog({
                   Menyimpan...
                 </>
               ) : (
-                " Terbitkan Tugas"
+                "Terbitkan Tugas"
               )}
             </Button>
           </DialogFooter>

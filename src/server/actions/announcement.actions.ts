@@ -27,13 +27,61 @@ export async function createAnnouncementAction(formData: {
     throw new Error("Judul dan isi pengumuman wajib diisi.");
   }
 
-  if (session.user.role === "LAB_ADMIN" && formData.laboratoryId) {
+  let resolvedLaboratoryId: string | null = formData.laboratoryId || null;
+  const resolvedPracticumId: string | null = formData.practicumId || null;
+
+  if (resolvedPracticumId) {
+    const practicum = await prisma.practicum.findUnique({
+      where: { id: resolvedPracticumId },
+      include: {
+        laboratory: { select: { id: true, adminId: true } },
+        assistantAssignments: { select: { assistantId: true } },
+      },
+    });
+    if (!practicum) {
+      throw new Error("Praktikum tidak ditemukan.");
+    }
+    if (
+      session.user.role === "LAB_ADMIN" &&
+      practicum.laboratory.adminId !== session.user.id
+    ) {
+      throw new Error("Anda hanya dapat menyiarkan pengumuman untuk praktikum di laboratorium Anda.");
+    }
+    if (
+      session.user.role === "ASSISTANT" &&
+      !practicum.assistantAssignments.some((a) => a.assistantId === session.user.id)
+    ) {
+      throw new Error("Anda hanya dapat menyiarkan pengumuman untuk praktikum yang Anda ampu.");
+    }
+    resolvedLaboratoryId = practicum.laboratory.id;
+  }
+
+  if (session.user.role === "LAB_ADMIN") {
+    if (!resolvedLaboratoryId) {
+      throw new Error("Pilih laboratorium yang Anda kelola untuk menyiarkan pengumuman.");
+    }
     const lab = await prisma.laboratory.findUnique({
-      where: { id: formData.laboratoryId },
+      where: { id: resolvedLaboratoryId },
       select: { adminId: true },
     });
     if (!lab || lab.adminId !== session.user.id) {
       throw new Error("Anda hanya dapat menyiarkan pengumuman untuk laboratorium yang Anda kelola.");
+    }
+  }
+
+  if (session.user.role === "ASSISTANT") {
+    if (!resolvedLaboratoryId) {
+      throw new Error("Asisten wajib memilih laboratorium tempat praktikum yang diampu.");
+    }
+    const assignedInLab = await prisma.practicum.findFirst({
+      where: {
+        laboratoryId: resolvedLaboratoryId,
+        assistantAssignments: { some: { assistantId: session.user.id } },
+      },
+      select: { id: true },
+    });
+    if (!assignedInLab) {
+      throw new Error("Anda hanya dapat menyiarkan pengumuman untuk laboratorium praktikum yang Anda ampu.");
     }
   }
 
@@ -42,8 +90,8 @@ export async function createAnnouncementAction(formData: {
       title,
       content,
       priority: formData.priority || "NORMAL",
-      laboratoryId: formData.laboratoryId || null,
-      practicumId: formData.practicumId || null,
+      laboratoryId: resolvedLaboratoryId,
+      practicumId: resolvedPracticumId,
       isPinned: !!formData.isPinned,
       publishedBy: session.user.id,
     },
@@ -62,9 +110,9 @@ export async function createAnnouncementAction(formData: {
   updateTag("announcements");
   updateTag("audit-logs");
   updateTag("system-stats");
-  if (formData.laboratoryId) {
-    updateTag(`announcements-lab-${formData.laboratoryId}`);
-    updateTag(`lab-${formData.laboratoryId}`);
+  if (resolvedLaboratoryId) {
+    updateTag(`announcements-lab-${resolvedLaboratoryId}`);
+    updateTag(`lab-${resolvedLaboratoryId}`);
   }
   revalidateTag("announcements", "max");
   revalidateTag("audit-logs", "max");

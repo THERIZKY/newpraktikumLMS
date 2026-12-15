@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { isValidUuid } from "@/lib/utils";
 
 export async function GET(
   _request: Request,
@@ -16,6 +17,12 @@ export async function GET(
   if (!session?.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (!isValidUuid(submissionId) || !isValidUuid(versionId)) {
+    return NextResponse.json(
+      { error: "Versi pengumpulan tugas tidak ditemukan." },
+      { status: 404 }
+    );
+  }
 
   const version = await prisma.submissionVersion.findUnique({
     where: { id: versionId },
@@ -25,18 +32,16 @@ export async function GET(
           assignment: {
             include: {
               practicum: {
-                include: { laboratory: { select: { adminId: true } } },
+                include: {
+                  laboratory: { select: { adminId: true } },
+                  assistantAssignments: { select: { assistantId: true } },
+                },
               },
             },
           },
           studentEnrollment: {
             include: {
               student: { select: { id: true, fullName: true, nim: true } },
-              practicumClass: {
-                include: {
-                  assistantAssignments: { select: { assistantId: true } },
-                },
-              },
             },
           },
         },
@@ -56,17 +61,18 @@ export async function GET(
   const isLabAdmin =
     role === "LAB_ADMIN" &&
     version.submission.assignment.practicum.laboratory.adminId === userId;
-  const isClassAssistant =
+  const isPracticumAssistant =
     role === "ASSISTANT" &&
-    version.submission.studentEnrollment.practicumClass.assistantAssignments.some(
+    version.submission.assignment.practicum.assistantAssignments.some(
       (a) => a.assistantId === userId
     );
 
-  if (role !== "SYSTEM_ADMIN" && !isOwner && !isLabAdmin && !isClassAssistant) {
+  if (role !== "SYSTEM_ADMIN" && !isOwner && !isLabAdmin && !isPracticumAssistant) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  if (version.filePath.startsWith("http://") || version.filePath.startsWith("https://")) {
+  const supabaseBaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (supabaseBaseUrl && version.filePath.startsWith(supabaseBaseUrl)) {
     return NextResponse.redirect(version.filePath);
   }
 

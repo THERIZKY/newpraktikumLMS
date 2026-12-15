@@ -11,15 +11,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BulkAttendanceTable } from "@/components/sessions/bulk-attendance-table";
+import { SessionGradingTable } from "@/components/sessions/session-grading-table";
 import { UploadMaterialDialog } from "@/components/sessions/upload-material-dialog";
+import { DeleteMaterialButton } from "@/components/sessions/delete-material-button";
+import { EditSessionScheduleDialog } from "@/components/sessions/edit-session-schedule-dialog";
+import { SessionAssistantSelect } from "@/components/practicums/session-assistant-select";
 import {
   Users,
   FileText,
   ArrowLeft,
   Download,
+  Eye,
   FileCheck2,
+  ShieldCheck,
+  ClipboardCheck,
 } from "lucide-react";
-import { formatDate, formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, isValidUuid } from "@/lib/utils";
+import { formatFileSize, isPreviewableMaterial } from "@/lib/materials";
+import { computeSessionTotalScore } from "@/lib/grading";
 
 const ATTENDANCE_LABEL = {
   PRESENT: { label: "Hadir", variant: "present" },
@@ -49,6 +58,9 @@ async function SessionWorkspaceContent({
 }) {
   await connection();
   const { practicumId, classId, sessionId } = await params;
+  if (!isValidUuid(practicumId) || !isValidUuid(classId) || !isValidUuid(sessionId)) {
+    notFound();
+  }
   const sess = await getSessionWorkspace(sessionId);
 
   if (
@@ -60,8 +72,11 @@ async function SessionWorkspaceContent({
   }
 
   const session = await auth();
-  const userRole = session?.user?.role;
-  const userId = session?.user?.id;
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const userRole = session.user.role;
+  const userId = session.user.id;
 
   if (
     userRole === "LAB_ADMIN" &&
@@ -71,7 +86,9 @@ async function SessionWorkspaceContent({
   }
   if (
     userRole === "ASSISTANT" &&
-    !sess.practicumClass.assistantAssignments.some((a) => a.assistantId === userId)
+    !sess.practicumClass.practicum.assistantAssignments.some(
+      (a) => a.assistant.id === userId
+    )
   ) {
     redirect("/practicums");
   }
@@ -85,6 +102,21 @@ async function SessionWorkspaceContent({
   const canManage = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
     userRole || ""
   );
+  const canManageSessionComponents = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(
+    userRole || ""
+  );
+  const canEditSessionScores = ["LAB_ADMIN", "ASSISTANT"].includes(
+    userRole || ""
+  );
+  const canAssignSessionAssistant = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(
+    userRole || ""
+  );
+  const practicumAssistantOptions =
+    sess.practicumClass.practicum.assistantAssignments.map((a) => ({
+      id: a.assistant.id,
+      fullName: a.assistant.fullName,
+      nim: a.assistant.nim,
+    }));
 
   // Student only sees their own enrollment, never the whole class roster
   const myEnrollment = canManage
@@ -135,6 +167,50 @@ async function SessionWorkspaceContent({
     }
   );
 
+  const sessionGradingComponents = sess.practicumClass.practicum.sessionGradingComponents.map(
+    (comp: { id: string; name: string; weight: unknown; order: number }) => ({
+      id: comp.id,
+      name: comp.name,
+      weight: Number(comp.weight),
+      order: comp.order,
+    })
+  );
+
+  const sessionScoreMap = new Map<string, Record<string, number>>();
+  for (const sg of sess.sessionGrades as {
+    studentEnrollmentId: string;
+    componentId: string;
+    score: unknown;
+  }[]) {
+    let scoresForStudent = sessionScoreMap.get(sg.studentEnrollmentId);
+    if (!scoresForStudent) {
+      scoresForStudent = {};
+      sessionScoreMap.set(sg.studentEnrollmentId, scoresForStudent);
+    }
+    scoresForStudent[sg.componentId] = Number(sg.score);
+  }
+
+  const sessionGradingRows = sess.practicumClass.studentEnrollments.map(
+    (enr: {
+      id: string;
+      student: { id: string; fullName: string; nim: string | null };
+    }) => ({
+      studentEnrollmentId: enr.id,
+      studentId: enr.student.id,
+      fullName: enr.student.fullName,
+      nim: enr.student.nim,
+      scoresByComponentId: sessionScoreMap.get(enr.id) || {},
+    })
+  );
+
+  const mySessionScores = myEnrollment
+    ? sessionScoreMap.get(myEnrollment.id) || {}
+    : {};
+  const mySessionTotal = computeSessionTotalScore(
+    sessionGradingComponents,
+    mySessionScores
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-2">
@@ -177,17 +253,57 @@ async function SessionWorkspaceContent({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {sess.practicumClass.practicum.allowPerSessionAssistant && (
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-low px-2.5 py-1.5 text-xs">
+                <ShieldCheck className="h-3.5 w-3.5 text-secondary shrink-0" />
+                <span className="text-[10px] font-mono uppercase text-muted-foreground">
+                  Asprak Sesi:
+                </span>
+                {canAssignSessionAssistant ? (
+                  <SessionAssistantSelect
+                    sessionId={sess.id}
+                    currentAssistantId={sess.assistantId}
+                    assistants={practicumAssistantOptions}
+                    compact
+                    className="min-w-[160px]"
+                  />
+                ) : (
+                  <span className="font-semibold text-foreground">
+                    {sess.assistant?.fullName || "Belum ditentukan"}
+                  </span>
+                )}
+              </div>
+            )}
+            {canManage && (
+              <EditSessionScheduleDialog
+                session={{
+                  id: sess.id,
+                  sessionNumber: sess.sessionNumber,
+                  title: sess.title,
+                  date: sess.date,
+                  startTime: sess.startTime,
+                  endTime: sess.endTime,
+                  status: sess.status,
+                }}
+              />
+            )}
             {canManage && <UploadMaterialDialog sessionId={sess.id} />}
           </div>
         </div>
       </div>
 
       <Tabs defaultValue="attendance" className="w-full">
-        <TabsList className="mb-4">
+        <TabsList className="mb-4 flex-wrap h-auto">
           <TabsTrigger value="attendance" className="text-xs flex items-center gap-1.5">
             <Users className="h-3.5 w-3.5" />
             {canManage ? `Presensi Pertemuan (${studentRows.length})` : "Kehadiran Saya"}
+          </TabsTrigger>
+          <TabsTrigger value="grading" className="text-xs flex items-center gap-1.5">
+            <ClipboardCheck className="h-3.5 w-3.5" />
+            {canManage
+              ? `Penilaian Pertemuan (${sessionGradingComponents.length})`
+              : "Nilai Sesi Saya"}
           </TabsTrigger>
           <TabsTrigger value="materials" className="text-xs flex items-center gap-1.5">
             <FileText className="h-3.5 w-3.5" />
@@ -263,11 +379,96 @@ async function SessionWorkspaceContent({
           )}
         </TabsContent>
 
+        <TabsContent value="grading" className="space-y-4">
+          {canManage ? (
+            <SessionGradingTable
+              practicumId={practicumId}
+              practicumName={sess.practicumClass.practicum.name}
+              sessionId={sess.id}
+              components={sessionGradingComponents}
+              students={sessionGradingRows}
+              canManageComponents={canManageSessionComponents}
+              canEditScores={canEditSessionScores}
+            />
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">
+                  Penilaian Sesi Pertemuan Saya
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Rincian nilai mingguan untuk sesi ini yang otomatis diakumulasikan ke Nilai Akhir.
+                </p>
+              </div>
+
+              <Card>
+                <CardContent className="p-6 space-y-4">
+                  {!myEnrollment ? (
+                    <p className="text-xs text-muted-foreground">
+                      Anda tidak terdaftar sebagai praktikan aktif di kelompok ini.
+                    </p>
+                  ) : sessionGradingComponents.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Komponen penilaian pertemuan belum diatur untuk praktikum ini.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border/60 pb-4">
+                        <div>
+                          <p className="text-sm font-semibold text-foreground">
+                            {myEnrollment.student.fullName}
+                          </p>
+                          <p className="text-xs font-mono text-muted-foreground">
+                            {myEnrollment.student.nim}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-secondary/30 bg-secondary/10 px-4 py-2 text-right">
+                          <span className="block text-[10px] font-mono uppercase text-muted-foreground">
+                            Total Nilai Sesi
+                          </span>
+                          <span className="text-xl font-bold font-mono text-secondary tabular-numbers">
+                            {mySessionTotal.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {sessionGradingComponents.map(
+                          (comp: { id: string; name: string; weight: number }) => {
+                            const hasVal = mySessionScores[comp.id] !== undefined;
+                            return (
+                              <div
+                                key={comp.id}
+                                className="rounded-lg border border-border/70 bg-surface-low p-3.5 flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-foreground truncate">
+                                    {comp.name}
+                                  </p>
+                                  <p className="text-[10px] font-mono text-muted-foreground">
+                                    Bobot {comp.weight}%
+                                  </p>
+                                </div>
+                                <span className="font-mono text-base font-bold text-primary tabular-numbers">
+                                  {hasVal ? mySessionScores[comp.id].toFixed(2).replace(/\.00$/, "") : "-"}
+                                </span>
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+        </TabsContent>
+
         <TabsContent value="materials" className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-foreground">Modul & Dokumen Pedoman</h3>
-              <p className="text-xs text-muted-foreground">Unduh file materi panduan praktikum dan starter code untuk pertemuan ini.</p>
+              <p className="text-xs text-muted-foreground">Unduh atau pratinjau file materi panduan praktikum dan starter code untuk pertemuan ini.</p>
             </div>
             {canManage && <UploadMaterialDialog sessionId={sess.id} />}
           </div>
@@ -285,42 +486,68 @@ async function SessionWorkspaceContent({
                   title: string;
                   fileName: string;
                   fileSize: number;
+                  mimeType: string;
                   createdAt: Date | string;
                   uploader: { fullName: string };
-                }) => (
-                  <Card key={mat.id} className="p-4 flex flex-col justify-between">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <Badge variant="outline" className="text-[10px] font-mono">
-                        {(mat.fileSize / 1024 / 1024).toFixed(1)} MB
-                      </Badge>
-                      <span className="text-[10px] text-muted-foreground font-mono">
-                        {formatDate(mat.createdAt)}
-                      </span>
-                    </div>
-                    <h4 className="text-xs font-semibold text-foreground line-clamp-1">
-                      {mat.title}
-                    </h4>
-                    <p className="text-[11px] font-mono text-muted-foreground truncate">
-                      {mat.fileName}
-                    </p>
-                  </div>
+                }) => {
+                  const canPreview = isPreviewableMaterial(mat.mimeType, mat.fileName);
+                  return (
+                    <Card key={mat.id} className="p-4 flex flex-col justify-between">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge variant="outline" className="text-[10px] font-mono">
+                            {formatFileSize(mat.fileSize)}
+                          </Badge>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground font-mono">
+                              {formatDate(mat.createdAt)}
+                            </span>
+                            {canManage && (
+                              <DeleteMaterialButton
+                                materialId={mat.id}
+                                materialTitle={mat.title}
+                              />
+                            )}
+                          </div>
+                        </div>
+                        <h4 className="text-xs font-semibold text-foreground line-clamp-1">
+                          {mat.title}
+                        </h4>
+                        <p className="text-[11px] font-mono text-muted-foreground truncate">
+                          {mat.fileName}
+                        </p>
+                      </div>
 
-                  <div className="pt-3 border-t border-border/40 mt-3 flex items-center justify-between">
-                    <span className="text-[10px] text-muted-foreground">
-                      Oleh: {mat.uploader.fullName}
-                    </span>
-                    <a
-                      href={`/api/materials/${mat.id}/download`}
-                      download={mat.fileName}
-                      className="inline-flex items-center gap-1 text-xs text-primary font-medium hover:underline"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Unduh
-                    </a>
-                  </div>
-                </Card>
-              ))
+                      <div className="pt-3 border-t border-border/40 mt-3 flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-muted-foreground truncate">
+                          Oleh: {mat.uploader.fullName}
+                        </span>
+                        <div className="flex items-center gap-3 shrink-0">
+                          {canPreview && (
+                            <a
+                              href={`/api/materials/${mat.id}/download?mode=preview`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-secondary font-medium hover:underline"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Pratinjau
+                            </a>
+                          )}
+                          <a
+                            href={`/api/materials/${mat.id}/download`}
+                            download={mat.fileName}
+                            className="inline-flex items-center gap-1 text-xs text-primary font-medium hover:underline"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Unduh
+                          </a>
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                }
+              )
             )}
           </div>
         </TabsContent>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,12 +11,14 @@ import { toast } from "sonner";
 import { Terminal, Shield, Sparkles, Key, User, ArrowRight, Loader2 } from "lucide-react";
 
 export function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallbackUrl = searchParams.get("callbackUrl") || "/dashboard";
-  // Prevent open redirect to external domains
+  // Prevent open redirects and avoid landing back on "/" or "/login"
   const callbackUrl =
-    rawCallbackUrl.startsWith("/") && !rawCallbackUrl.startsWith("//")
+    rawCallbackUrl.startsWith("/") &&
+    !rawCallbackUrl.startsWith("//") &&
+    rawCallbackUrl !== "/" &&
+    !rawCallbackUrl.startsWith("/login")
       ? rawCallbackUrl
       : "/dashboard";
 
@@ -50,8 +52,7 @@ export function LoginForm() {
         toast.success("Login Berhasil", {
           description: "Selamat datang kembali di LMS Praktikum.",
         });
-        router.push(callbackUrl);
-        router.refresh();
+        window.location.assign(callbackUrl);
       }
     } catch {
       toast.error("Terjadi kesalahan sistem saat proses login.");

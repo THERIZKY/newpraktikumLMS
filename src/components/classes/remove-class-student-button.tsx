@@ -22,7 +22,7 @@ export function RemoveClassStudentButton({
   const handleRemove = async () => {
     if (
       !window.confirm(
-        `Keluarkan ${studentName} dari kelas shift ini? (Mahasiswa tetap terdaftar di Peserta Praktikum dan dapat dipindahkan ke shift lain.)`
+        `Keluarkan ${studentName} dari kelompok ini? (Mahasiswa tetap terdaftar di Peserta Praktikum dan dapat dipindahkan ke kelompok lain.)`
       )
     ) {
       return;
@@ -30,7 +30,7 @@ export function RemoveClassStudentButton({
     setIsRemoving(true);
     try {
       await removeStudentFromClassAction({ practicumClassId, studentId });
-      toast.success(`${studentName} dikeluarkan dari kelas shift`);
+      toast.success(`${studentName} dikeluarkan dari kelompok`);
       router.refresh();
     } catch (err: unknown) {
       toast.error((err as Error).message || "Gagal mengeluarkan dari kelas");
@@ -46,7 +46,7 @@ export function RemoveClassStudentButton({
       variant="ghost"
       disabled={isRemoving}
       onClick={handleRemove}
-      title={`Keluarkan ${studentName} dari shift ini`}
+      title={`Keluarkan ${studentName} dari kelompok ini`}
       className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
     >
       {isRemoving ? (

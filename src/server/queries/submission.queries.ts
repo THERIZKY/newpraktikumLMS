@@ -15,7 +15,8 @@ export async function getSubmissionsList(options: {
   cacheTag(
     "submissions",
     options.practicumId ? `submissions-practicum-${options.practicumId}` : "all-submissions",
-    options.studentId ? `submissions-student-${options.studentId}` : "staff-submissions"
+    options.studentId ? `submissions-student-${options.studentId}` : "staff-submissions",
+    ...(options.assistantId ? [`assistant-stats-${options.assistantId}`] : [])
   );
 
   const validStatus =
@@ -38,7 +39,9 @@ export async function getSubmissionsList(options: {
       ...(options.assistantId && {
         studentEnrollment: {
           practicumClass: {
-            assistantAssignments: { some: { assistantId: options.assistantId } },
+            practicum: {
+              assistantAssignments: { some: { assistantId: options.assistantId } },
+            },
           },
         },
       }),
@@ -103,7 +106,7 @@ export async function getStudentActiveAssignments(
               assignments: {
                 orderBy: { deadline: "asc" },
                 include: {
-                  session: { select: { sessionNumber: true, title: true } },
+                  session: { select: { sessionNumber: true, title: true, practicumClassId: true } },
                 },
               },
             },
@@ -119,7 +122,12 @@ export async function getStudentActiveAssignments(
   });
 
   const items = enrollments.flatMap((enr) =>
-    enr.practicumClass.practicum.assignments.map((asg) => {
+    enr.practicumClass.practicum.assignments
+      .filter(
+        (asg) =>
+          !asg.session || asg.session.practicumClassId === enr.practicumClassId
+      )
+      .map((asg) => {
       const sub = enr.submissions.find((s) => s.assignmentId === asg.id);
       return {
         assignmentId: asg.id,

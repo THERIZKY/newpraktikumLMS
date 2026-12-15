@@ -6,7 +6,9 @@ import { auth } from "@/lib/auth";
 import {
   getPracticumById,
   getSystemStudentsAvailableForPracticum,
+  getAvailableAssistantsForPracticum,
 } from "@/server/queries/practicum.queries";
+import { isValidUuid } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +25,7 @@ import {
 
 const VALID_TABS = new Set<PracticumSectionKey>([
   "participants",
+  "assistants",
   "classes",
   "assignments",
   "rubric",
@@ -54,6 +57,9 @@ async function PracticumDetailContent({
 }) {
   await connection();
   const [{ practicumId }, { tab }] = await Promise.all([params, searchParams]);
+  if (!isValidUuid(practicumId)) {
+    notFound();
+  }
   const practicum = await getPracticumById(practicumId);
 
   if (!practicum) {
@@ -61,17 +67,18 @@ async function PracticumDetailContent({
   }
 
   const session = await auth();
-  const userRole = session?.user?.role;
-  const userId = session?.user?.id;
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const userRole = session.user.role;
+  const userId = session.user.id;
 
   if (userRole === "LAB_ADMIN" && practicum.laboratory.adminId !== userId) {
     redirect("/practicums");
   }
   if (
     userRole === "ASSISTANT" &&
-    !practicum.classes.some((c) =>
-      c.assistantAssignments.some((a) => a.assistant.id === userId)
-    )
+    !practicum.assistantAssignments.some((a) => a.assistant.id === userId)
   ) {
     redirect("/practicums");
   }
@@ -90,16 +97,15 @@ async function PracticumDetailContent({
     userRole || ""
   );
 
-  const availableSystemStudents = canManage
-    ? await getSystemStudentsAvailableForPracticum(practicumId)
-    : [];
+  const [availableSystemStudents, availableAssistants] = canManage
+    ? await Promise.all([
+        getSystemStudentsAvailableForPracticum(practicumId),
+        getAvailableAssistantsForPracticum(practicumId),
+      ])
+    : [[], []];
 
   const visibleClasses =
-    userRole === "ASSISTANT"
-      ? practicum.classes.filter((c) =>
-          c.assistantAssignments.some((a) => a.assistant.id === userId)
-        )
-      : userRole === "STUDENT"
+    userRole === "STUDENT"
       ? practicum.classes.filter((c) =>
           c.studentEnrollments.some((e) => e.studentId === userId)
         )
@@ -194,21 +200,33 @@ async function PracticumDetailContent({
             </h1>
             <p className="text-xs sm:text-sm text-muted-foreground max-w-3xl leading-relaxed">
               {practicum.description ||
-                "Pusat pengelolaan peserta praktikum, pembagian kelas shift, jadwal sesi, penugasan laporan, dan evaluasi nilai akhir."}
+                "Pusat pengelolaan peserta praktikum, pembagian kelompok & jadwal, sesi pertemuan, penugasan laporan, dan evaluasi nilai akhir."}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Button asChild size="sm" variant="outline" className="text-xs h-9">
-              <Link href={`/practicums/${practicum.id}/submissions`}>
+              <Link
+                href={
+                  userRole === "STUDENT"
+                    ? `/submissions?practicumId=${practicum.id}`
+                    : `/practicums/${practicum.id}/submissions`
+                }
+              >
                 <FileCheck2 className="h-4 w-4 mr-1.5 text-secondary" />
-                Review Pengumpulan Tugas
+                {userRole === "STUDENT" ? "Tugas & Pengumpulan" : "Review Pengumpulan Tugas"}
               </Link>
             </Button>
             <Button asChild size="sm" className="text-xs h-9">
-              <Link href={`/practicums/${practicum.id}/grades`}>
+              <Link
+                href={
+                  userRole === "STUDENT"
+                    ? "/grades"
+                    : `/practicums/${practicum.id}/grades`
+                }
+              >
                 <GraduationCap className="h-4 w-4 mr-1.5" />
-                Spreadsheet Nilai & Publikasi
+                {userRole === "STUDENT" ? "Nilai & Transkrip" : "Spreadsheet Nilai & Publikasi"}
               </Link>
             </Button>
           </div>
@@ -227,12 +245,12 @@ async function PracticumDetailContent({
           </div>
           <div className="rounded-lg bg-surface-low p-3 border border-border/60">
             <span className="text-[10px] font-mono uppercase text-muted-foreground block">
-              Keterisian Kelas Shift
+              Keterisian Kelompok &amp; Jadwal
             </span>
             <span className="text-lg font-bold font-mono text-secondary">
               {totalEnrolledSeats} / {totalMaxSeats || 0}{" "}
               <span className="text-xs font-normal text-muted-foreground">
-                ({practicum.classes.length} Shift)
+                ({practicum.classes.length} Kelompok)
               </span>
             </span>
           </div>
@@ -242,7 +260,7 @@ async function PracticumDetailContent({
             </span>
             <span className="text-lg font-bold font-mono text-foreground">
               {practicum.totalSessions}{" "}
-              <span className="text-xs font-normal text-muted-foreground">Sesi / Kelas</span>
+              <span className="text-xs font-normal text-muted-foreground">Sesi / Kelompok</span>
             </span>
           </div>
           <div className="rounded-lg bg-surface-low p-3 border border-border/60">
@@ -267,12 +285,16 @@ async function PracticumDetailContent({
         practicumId={practicum.id}
         practicumName={practicum.name}
         practicumCode={practicum.code}
+        allowPerSessionAssistant={practicum.allowPerSessionAssistant}
         initialSection={defaultSection}
         canManage={canManage}
         canCreateAssignment={canCreateAssignment}
         isSystemAdmin={userRole === "SYSTEM_ADMIN"}
+        isStudent={userRole === "STUDENT"}
         participants={userRole === "STUDENT" ? participantRows.filter((p) => p.studentId === userId) : participantRows}
         availableSystemStudents={availableSystemStudents}
+        assistants={practicum.assistantAssignments}
+        availableAssistants={availableAssistants}
         classes={visibleClasses}
         gradingComponents={practicum.gradingComponents.map((gc) => ({
           id: gc.id,
@@ -282,6 +304,8 @@ async function PracticumDetailContent({
           isPerSession: gc.isPerSession,
           aggregationMethod: gc.aggregationMethod,
           maxScore: Number(gc.maxScore) || 100,
+          isSystemLocked: gc.isSystemLocked,
+          systemType: gc.systemType,
         }))}
         gradeLetters={practicum.gradeLetters.map((gl) => ({
           id: gl.id,

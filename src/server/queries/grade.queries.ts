@@ -8,14 +8,19 @@ export async function getStudentEnrollmentGrades(studentId: string) {
   cacheTag(`student-grades-${studentId}`, `student-dashboard-${studentId}`);
 
   const enrollments = await prisma.studentEnrollment.findMany({
-    where: { studentId },
+    where: { studentId, status: { in: ["ACTIVE", "COMPLETED"] } },
     include: {
       practicumClass: {
         include: {
+          sessions: { select: { id: true } },
           practicum: {
             include: {
               laboratory: true,
-              gradingComponents: { orderBy: { order: "asc" } },
+              gradingComponents: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+              sessionGradingComponents: {
+                select: { id: true, weight: true },
+                orderBy: [{ order: "asc" }, { createdAt: "asc" }],
+              },
               gradeLetters: { orderBy: { order: "asc" } },
             },
           },
@@ -24,6 +29,9 @@ export async function getStudentEnrollmentGrades(studentId: string) {
       publishedGrade: true,
       grades: {
         include: { session: { select: { sessionNumber: true } } },
+      },
+      sessionGrades: {
+        select: { sessionId: true, componentId: true, score: true },
       },
       attendances: true,
     },
@@ -52,18 +60,14 @@ export async function getPracticumsGradesOverview(options?: {
       isActive: true,
       ...(options?.adminId && { laboratory: { adminId: options.adminId } }),
       ...(options?.assistantId && {
-        classes: {
-          some: {
-            assistantAssignments: { some: { assistantId: options.assistantId } },
-          },
-        },
+        assistantAssignments: { some: { assistantId: options.assistantId } },
       }),
     },
     include: {
       laboratory: true,
       classes: {
         include: {
-          _count: { select: { studentEnrollments: true } },
+          _count: { select: { studentEnrollments: { where: { status: "ACTIVE" } } } },
         },
       },
       gradingComponents: {

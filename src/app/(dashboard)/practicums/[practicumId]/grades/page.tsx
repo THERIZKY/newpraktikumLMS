@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ArrowLeft } from "lucide-react";
+import { isValidUuid } from "@/lib/utils";
 
 function PracticumGradesSkeleton() {
   return (
@@ -27,9 +28,15 @@ async function PracticumGradesContent({
 }) {
   await connection();
   const { practicumId } = await params;
+  if (!isValidUuid(practicumId)) {
+    notFound();
+  }
   const session = await auth();
-  const userRole = session?.user?.role;
-  const userId = session?.user?.id;
+  if (!session?.user) {
+    redirect("/login");
+  }
+  const userRole = session.user.role;
+  const userId = session.user.id;
 
   const matrix = await getPracticumGradingMatrix(practicumId);
   if (!matrix) {
@@ -40,36 +47,31 @@ async function PracticumGradesContent({
   if (userRole === "LAB_ADMIN" && practicum.laboratory.adminId !== userId) {
     redirect("/grades");
   }
-  const assistantClassNames = new Set(
-    practicum.classes
-      .filter(
-        (c: {
-          name: string;
-          assistantAssignments: { assistantId: string }[];
-        }) =>
-          c.assistantAssignments.some(
-            (a: { assistantId: string }) => a.assistantId === userId
-          )
-      )
-      .map((c: { name: string }) => c.name)
-  );
-  if (userRole === "ASSISTANT" && assistantClassNames.size === 0) {
+  if (
+    userRole === "ASSISTANT" &&
+    !practicum.assistantAssignments.some(
+      (a: { assistantId: string }) => a.assistantId === userId
+    )
+  ) {
     redirect("/grades");
   }
   if (userRole === "STUDENT" && !students.some((s) => s.studentId === userId)) {
     redirect("/grades");
   }
 
-  const canPublish = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(userRole || "");
-  const canEditScores = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
+  const canManageComponents = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(
     userRole || ""
   );
+  const canPublish = ["SYSTEM_ADMIN", "LAB_ADMIN"].includes(userRole || "");
+  const canExport = ["SYSTEM_ADMIN", "LAB_ADMIN", "ASSISTANT"].includes(
+    userRole || ""
+  );
+  // Strict RBAC: SYSTEM_ADMIN is read-only for student scores; only LAB_ADMIN & ASSISTANT can edit
+  const canEditScores = ["LAB_ADMIN", "ASSISTANT"].includes(userRole || "");
 
   const displayStudents =
     userRole === "STUDENT"
       ? students.filter((s) => s.studentId === userId)
-      : userRole === "ASSISTANT"
-      ? students.filter((s) => assistantClassNames.has(s.className))
       : students;
 
   return (
@@ -104,7 +106,7 @@ async function PracticumGradesContent({
           </p>
         </div>
 
-        {canPublish && (
+        {canManageComponents && (
           <div className="flex items-center gap-2">
             <ManageGradingComponentsDialog
               practicumId={practicum.id}
@@ -124,12 +126,16 @@ async function PracticumGradesContent({
             weight: unknown;
             maxScore: unknown;
             isPerSession: boolean;
+            isSystemLocked?: boolean;
+            systemType?: "WEEKLY_ACCUMULATION" | null;
           }) => ({
             id: c.id,
             name: c.name,
             weight: Number(c.weight),
             maxScore: Number(c.maxScore) || 100,
             isPerSession: c.isPerSession,
+            isSystemLocked: Boolean(c.isSystemLocked),
+            systemType: c.systemType ?? null,
           })
         )}
         gradeLetters={gradeLetters.map((gl) => ({
@@ -141,6 +147,8 @@ async function PracticumGradesContent({
         initialStudents={displayStudents}
         canPublish={canPublish}
         canEditScores={canEditScores}
+        canExport={canExport}
+        isReadOnlyAdmin={userRole === "SYSTEM_ADMIN"}
       />
     </div>
   );

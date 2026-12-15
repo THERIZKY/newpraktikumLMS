@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 export const SUBMISSION_BUCKET = "submissions";
+export const MATERIAL_BUCKET = "materials";
 
 let cachedAdminClient: SupabaseClient | null = null;
 

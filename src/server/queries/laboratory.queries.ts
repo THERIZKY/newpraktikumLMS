@@ -42,10 +42,14 @@ export async function getLaboratoryById(labId: string) {
       },
       practicums: {
         include: {
+          _count: { select: { assistantAssignments: true } },
           classes: {
             include: {
               _count: {
-                select: { studentEnrollments: true, assistantAssignments: true, sessions: true },
+                select: {
+                  studentEnrollments: { where: { status: "ACTIVE" } },
+                  sessions: true,
+                },
               },
             },
           },

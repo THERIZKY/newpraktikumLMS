@@ -17,6 +17,7 @@ import {
   History,
 } from "lucide-react";
 import { formatDateTime } from "@/lib/utils";
+import { resolveSessionAssistantLabel } from "@/lib/assistants";
 
 export async function StudentDashboard({
   studentId,
@@ -138,7 +139,7 @@ export async function StudentDashboard({
               <span className="font-headline font-bold text-3xl text-foreground tabular-numbers">
                 {stats.enrollments.length}
               </span>
-              <span className="font-mono text-xs text-secondary">Kelas Shift</span>
+              <span className="font-mono text-xs text-secondary">Kelompok</span>
             </div>
             <div className="flex items-center justify-between pt-3 mt-3 border-t border-border/60 text-[11px] font-mono">
               <span className="text-muted-foreground">
@@ -277,10 +278,13 @@ export async function StudentDashboard({
                   sessions.find((s) => s.status === "IN_PROGRESS") ||
                   sessions[0];
                 const latestMaterial = activeSession?.materials?.[0];
-                const assistants =
-                  enr.practicumClass.assistantAssignments
-                    .map((a) => a.assistant.fullName)
-                    .join(", ") || "Tim Asisten Lab";
+                const assistants = resolveSessionAssistantLabel({
+                  allowPerSessionAssistant: practicum.allowPerSessionAssistant,
+                  sessionAssistant: activeSession?.assistant,
+                  practicumAssistants: practicum.assistantAssignments.map(
+                    (a) => a.assistant
+                  ),
+                });
                 const labHead =
                   practicum.laboratory.admin?.fullName || "Kepala Laboratorium";
 

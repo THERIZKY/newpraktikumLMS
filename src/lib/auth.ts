@@ -9,6 +9,7 @@ class InactiveAccountError extends CredentialsSignin {
 }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
+  trustHost: true,
   session: {
     strategy: "jwt",
     maxAge: 30 * 24 * 60 * 60, // 30 days
@@ -84,6 +85,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.username = (user as unknown as { username: string }).username;
         token.fullName = (user as unknown as { fullName: string }).fullName;
         token.avatarUrl = (user as unknown as { avatarUrl: string | null }).avatarUrl;
+        token.checkedAt = Date.now();
+      } else if (token.id) {
+        const lastChecked = typeof token.checkedAt === "number" ? token.checkedAt : 0;
+        if (Date.now() - lastChecked > 60_000) {
+          const dbUser = await prisma.user.findUnique({
+            where: { id: token.id as string },
+            select: {
+              isActive: true,
+              role: true,
+              fullName: true,
+              nim: true,
+              avatarUrl: true,
+            },
+          });
+          if (!dbUser || !dbUser.isActive) {
+            return null;
+          }
+          token.role = dbUser.role;
+          token.fullName = dbUser.fullName;
+          token.nim = dbUser.nim;
+          token.avatarUrl = dbUser.avatarUrl;
+          token.checkedAt = Date.now();
+        }
       }
       return token;
     },

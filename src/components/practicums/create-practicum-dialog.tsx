@@ -27,6 +27,7 @@ export function CreatePracticumDialog({
   const [semester, setSemester] = React.useState<Semester>("ODD");
   const [totalSessions, setTotalSessions] = React.useState(10);
   const [description, setDescription] = React.useState("");
+  const [allowPerSessionAssistant, setAllowPerSessionAssistant] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -47,6 +48,7 @@ export function CreatePracticumDialog({
         semester,
         totalSessions: Number(totalSessions) || 10,
         description,
+        allowPerSessionAssistant,
       });
 
       toast.success("Praktikum Berhasil Dibuka", {
@@ -56,6 +58,7 @@ export function CreatePracticumDialog({
       setName("");
       setCode("");
       setDescription("");
+      setAllowPerSessionAssistant(false);
       router.refresh();
     } catch (err: unknown) {
       toast.error((err as Error).message || "Gagal membuat praktikum");
@@ -177,6 +180,24 @@ export function CreatePracticumDialog({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
+            </div>
+
+            <div className="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/30 p-3">
+              <input
+                id="allow-per-session-asprak"
+                type="checkbox"
+                checked={allowPerSessionAssistant}
+                onChange={(e) => setAllowPerSessionAssistant(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary cursor-pointer"
+              />
+              <label htmlFor="allow-per-session-asprak" className="text-xs cursor-pointer">
+                <span className="font-semibold block text-foreground">
+                  Aktifkan Rotasi Asprak per Kelompok &amp; Pertemuan (Opsional)
+                </span>
+                <span className="text-[11px] text-muted-foreground block">
+                  Centang khusus praktikum dengan banyak asprak (misal: Fisika Dasar) agar asprak bisa di-assign berbeda per kelompok tiap pertemuan.
+                </span>
+              </label>
             </div>
           </div>
 
